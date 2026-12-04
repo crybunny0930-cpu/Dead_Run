@@ -1,0 +1,120 @@
+/* =====================================================================
+ * Escape from Death: 데드 런 — 밸런스 설정 파일
+ * ---------------------------------------------------------------------
+ * 게임의 숫자(체력, 속도, 웨이브 구성, 업그레이드)는 모두 여기 있습니다.
+ * 코드를 몰라도 이 파일의 숫자만 바꾸면 난이도를 조절할 수 있어요.
+ * ===================================================================== */
+var EFD = (globalThis.EFD = globalThis.EFD || {});
+
+EFD.CONFIG = {
+  TICK_RATE: 60,              // 1초에 게임 규칙을 몇 번 계산할지 (멀티플레이 서버와 같아야 함)
+  WORLD_W: 3200,              // 맵 가로 크기
+  WORLD_H: 3200,              // 맵 세로 크기
+  MAX_ENEMIES: 260,           // 동시에 존재할 수 있는 최대 좀비 수
+  SPAWN_DIST_MIN: 820,        // 좀비가 플레이어로부터 이만큼 떨어진 곳에서 등장
+  SPAWN_DIST_MAX: 980,
+
+  // ── 플레이어 기본 능력치 ──────────────────────────────
+  PLAYER: {
+    radius: 14,
+    maxHp: 3,                 // 하드코어: 기본 체력 3칸
+    iframe: 0.9,              // 맞은 뒤 무적 시간(초)
+    moveSpeed: 210,
+    dashSpeed: 720,
+    dashTime: 0.16,
+    dashCd: 2.2,              // 대시 재사용 대기시간(초)
+    magnet: 90,               // 경험치를 끌어당기는 거리
+  },
+
+  // ── 기본 무기 ─────────────────────────────────────────
+  WEAPON: {
+    dmg: 3,
+    fireRate: 5,              // 초당 발사 수
+    magSize: 14,
+    reloadTime: 1.25,
+    bulletSpeed: 900,
+    range: 620,
+    multishot: 1,
+    spread: 0.05,             // 기본 탄 퍼짐(라디안)
+    pierce: 0,
+    crit: 0.05,               // 치명타 확률
+    knockback: 120,
+    explosive: 0,             // 폭발탄 반경 (0이면 없음)
+  },
+
+  // ── 좀비 종류 ─────────────────────────────────────────
+  //  hp: 체력 / speed: 이동속도 / r: 크기 / dmg: 플레이어에게 주는 피해
+  //  xp: 떨어뜨리는 경험치 / scrap: 주는 고철(영구 성장 재화) / kbRes: 넉백 저항(0~1)
+  ENEMIES: {
+    walker:  { name: "배회자",     hp: 5,   speed: 82,  r: 14, dmg: 1, xp: 1,  scrap: 1,  kbRes: 0,    color: "#7d8f5a" },
+    runner:  { name: "질주자",     hp: 3,   speed: 165, r: 11, dmg: 1, xp: 1,  scrap: 1,  kbRes: 0,    color: "#b8a04a" },
+    brute:   { name: "거대 좀비",  hp: 46,  speed: 58,  r: 27, dmg: 2, xp: 6,  scrap: 4,  kbRes: 0.85, color: "#6b4a3a" },
+    bomber:  { name: "폭탄 좀비",  hp: 6,   speed: 105, r: 15, dmg: 2, xp: 2,  scrap: 2,  kbRes: 0,    color: "#c0602f",
+               fuse: 0.55, triggerDist: 48, blastR: 95, blastDmgEnemy: 30 },
+    spitter: { name: "산성 좀비",  hp: 8,   speed: 70,  r: 15, dmg: 1, xp: 2,  scrap: 2,  kbRes: 0.2,  color: "#5aa86b",
+               keepDist: 280, shootCd: 2.3, projSpeed: 250, projR: 8 },
+    alpha:   { name: "알파 좀비",  hp: 900, speed: 92,  r: 42, dmg: 2, xp: 40, scrap: 60, kbRes: 0.97, color: "#8a1f1f",
+               chargeCd: 5, chargeSpeed: 520, chargeTime: 0.7, boss: true },
+  },
+
+  // ── 웨이브 구성 ───────────────────────────────────────
+  //  duration: 웨이브 길이(초) / rate: 초당 등장 수 / mix: 종류별 등장 비율
+  WAVES: [
+    { duration: 30, rate: 1.0, mix: { walker: 1 } },
+    { duration: 32, rate: 1.4, mix: { walker: 4, runner: 1 } },
+    { duration: 34, rate: 1.8, mix: { walker: 3, runner: 2 } },
+    { duration: 34, rate: 2.0, mix: { walker: 3, runner: 2, bomber: 1 } },
+    { duration: 36, rate: 2.2, mix: { walker: 3, runner: 2, bomber: 1, brute: 0.4 } },
+    { duration: 36, rate: 2.5, mix: { walker: 3, runner: 2, bomber: 1, spitter: 1, brute: 0.5 } },
+    { duration: 38, rate: 2.8, mix: { walker: 2, runner: 3, bomber: 1.2, spitter: 1, brute: 0.6 } },
+    { duration: 38, rate: 3.2, mix: { walker: 2, runner: 3, bomber: 1.5, spitter: 1.3, brute: 0.8 } },
+    { duration: 40, rate: 3.6, mix: { walker: 2, runner: 3, bomber: 1.6, spitter: 1.5, brute: 1 } },
+    { duration: 42, rate: 4.2, mix: { walker: 2, runner: 3.5, bomber: 2, spitter: 1.6, brute: 1.2 } },
+  ],
+  BREAK_TIME: 5,              // 웨이브 사이 쉬는 시간(초)
+  // 웨이브가 지날수록 좀비 체력이 늘어남 (웨이브당 +%)
+  HP_SCALE_PER_WAVE: 0.12,
+
+  // ── 탈출 단계 (마지막 웨이브 이후) ─────────────────────
+  ESCAPE: {
+    rate: 3.8,                // 탈출 중 좀비 등장 속도
+    mix: { walker: 2, runner: 4, bomber: 2, spitter: 1.5, brute: 1 },
+    zoneR: 110,               // 탈출 지점 크기
+    holdTime: 15,             // 탈출 지점 안에서 버텨야 하는 시간(초)
+    zoneDist: 1300,           // 플레이어로부터 탈출 지점까지 거리
+  },
+
+  // ── 경험치 / 레벨업 ───────────────────────────────────
+  XP_BASE: 5,                 // 레벨 2까지 필요한 경험치
+  XP_GROWTH: 1.28,            // 레벨마다 필요 경험치 증가 배율
+
+  // ── 레벨업 업그레이드 (한 판 동안만 유지) ──────────────
+  //  max: 최대 중첩 횟수
+  UPGRADES: [
+    { id: "dmg",       name: "강화 탄두",   icon: "💥", desc: "피해량 +25%",                       max: 8 },
+    { id: "rate",      name: "방아쇠 개조", icon: "🔥", desc: "연사 속도 +18%",                    max: 6 },
+    { id: "mag",       name: "확장 탄창",   icon: "📦", desc: "탄창 +6발",                         max: 5 },
+    { id: "reload",    name: "빠른 손",     icon: "✋", desc: "재장전 시간 -20%",                  max: 4 },
+    { id: "multi",     name: "산탄 개조",   icon: "🔱", desc: "한 번에 총알 +1발 (퍼짐 증가)",      max: 4 },
+    { id: "pierce",    name: "관통탄",      icon: "🗡️", desc: "총알이 좀비 1마리 더 관통",          max: 4 },
+    { id: "velocity",  name: "고속탄",      icon: "➶",  desc: "탄속 +20%, 사거리 +15%",            max: 3 },
+    { id: "speed",     name: "사막 장화",   icon: "👢", desc: "이동 속도 +10%",                    max: 4 },
+    { id: "hp",        name: "구급상자",    icon: "❤️", desc: "최대 체력 +1, 체력 전부 회복",       max: 3 },
+    { id: "dash",      name: "회피 훈련",   icon: "💨", desc: "대시 대기시간 -20%",                max: 3 },
+    { id: "magnet",    name: "자석",        icon: "🧲", desc: "경험치 흡수 범위 +50%",             max: 3 },
+    { id: "crit",      name: "급소 사격",   icon: "🎯", desc: "치명타 확률 +10% (피해 2배)",        max: 4 },
+    { id: "explosive", name: "소이탄",      icon: "☄️", desc: "명중 시 작은 폭발 (범위 증가)",      max: 3 },
+    { id: "knock",     name: "저지력",      icon: "🛡️", desc: "넉백 +60%",                         max: 3 },
+    { id: "regen",     name: "붕대",        icon: "🩹", desc: "40초마다 체력 1 회복 (중첩 시 더 빨리)", max: 3 },
+  ],
+
+  // ── 영구 성장 (판이 끝나도 유지, 고철로 구매) ───────────
+  META: [
+    { id: "m_hp",     name: "단련된 몸",   desc: "시작 최대 체력 +1",     max: 2, cost: [120, 400] },
+    { id: "m_dmg",    name: "사격 훈련",   desc: "피해량 +8%",            max: 5, cost: [40, 80, 140, 220, 320] },
+    { id: "m_reload", name: "장전 숙련",   desc: "재장전 시간 -7%",       max: 4, cost: [40, 90, 160, 250] },
+    { id: "m_speed",  name: "체력 단련",   desc: "이동 속도 +5%",         max: 4, cost: [50, 100, 170, 260] },
+    { id: "m_magnet", name: "수집가",      desc: "경험치 흡수 범위 +20%", max: 3, cost: [30, 70, 130] },
+    { id: "m_start",  name: "전장 경험",   desc: "레벨 2로 시작",         max: 1, cost: [200] },
+  ],
+};
