@@ -215,6 +215,7 @@
     else { setHtml("ammo", `${me.ammo} / ${me.st.magSize}<small>${I.isTouch ? "" : "R 재장전"}</small>`); am.className = me.ammo <= Math.ceil(me.st.magSize * 0.25) ? "low" : ""; }
     $("dashfill").style.width = (1 - me.dashCd / me.st.dashCd) * 100 + "%";
     $("btnDash").classList.toggle("on", me.dashCd <= 0);
+    $("btnUse").classList.toggle("show", me.alive && !!EFD.World.doorNear(state, me));
   }
 
   // ── 레벨업 ────────────────────────────────────────────
@@ -378,6 +379,7 @@
   const bindHold = (id, fn) => $(id).addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
   bindHold("btnDash", () => I.pressDash());
   bindHold("btnReload", () => I.pressReload());
+  bindHold("btnUse", () => I.pressUse());
   document.addEventListener("pointerdown", () => A.unlock(), { once: true });
 
   $("zlist").innerHTML = Object.keys(C.ENEMIES).map((k) => {

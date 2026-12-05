@@ -125,6 +125,11 @@ EFD.Audio = (function () {
       case "roar": case "boss": playBuf("roar", 0.8, 0.85) || tone(80, 1, "sawtooth", 0.4, 40); break;
       case "escape": [392, 523, 659].forEach((f, i) => setTimeout(() => tone(f, 0.35, "triangle", 0.2), i * 140)); break;
       case "objhit": if (throttle("objhit", 60)) noise(0.05, e.k === "fridge" || e.k === "tv" || e.k === "barrel" || e.k === "gas" ? 2400 : 700, "bandpass", 0.18, 4); break;
+      case "door": // 삐걱 + 탁
+        if (e.r === "blocked") { if (mine) tone(140, 0.08, "square", 0.08); break; }
+        if (e.r === "open") { tone(210, 0.28, "sawtooth", 0.035, 320); noise(0.05, 900, "bandpass", 0.18, 3); }
+        else { tone(300, 0.2, "sawtooth", 0.03, 190); setTimeout(() => noise(0.08, 300, "lowpass", 0.4), 200); }
+        break;
       case "smash": if (throttle("smash", 40)) { noise(0.28, 500, "lowpass", 0.4); noise(0.12, 2200, "bandpass", 0.15, 2); } break;
       case "floor": if (mine) { [0, 90, 180].forEach((d, i) => setTimeout(() => noise(0.05, e.fl ? 600 + i * 150 : 900 - i * 150, "bandpass", 0.2, 3), d)); } break;
       case "won": [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => tone(f, 0.3, "triangle", 0.2), i * 110)); break;

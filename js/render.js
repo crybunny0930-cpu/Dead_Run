@@ -64,19 +64,54 @@ EFD.Render = (function () {
     return ctx.createPattern(c, "repeat");
   }
 
+  // 도시(구역·도로) 위인지
+  function inTown(state, x, y) {
+    for (const b of state.blocks) if (b.poly && EFD.World.inPoly(b.poly, x, y)) return true;
+    for (const r of state.roads) {
+      const dx = x - r.cx, dy = y - r.cy, c = Math.cos(r.a), sn = Math.sin(r.a);
+      if (Math.abs(dx * c + dy * sn) < r.len / 2 + 30 && Math.abs(-dx * sn + dy * c) < r.w / 2 + 30) return true;
+    }
+    return false;
+  }
+  // 맵 경계: 다각형 밖은 어두운 절벽 (안쪽 가장자리에 그림자와 벼랑 끝 테두리)
+  function boundPath(g, B, k) {
+    const P = B.pts;
+    P.forEach((p, i) => { const x = B.cx + (p.x - B.cx) * k, y = B.cy + (p.y - B.cy) * k; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.closePath();
+  }
+  function drawBound(state) {
+    const B = state.bound;
+    if (!B) return;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(-4000, -4000, C.WORLD_W + 8000, C.WORLD_H + 8000); boundPath(ctx, B, 1);
+    ctx.fillStyle = "#24170f"; ctx.fill("evenodd");
+    ctx.lineJoin = "round";
+    // 절벽 아래 층층이 보이는 지층
+    for (const [k, w, c] of [[1.012, 10, "rgba(80,52,30,0.55)"], [1.026, 8, "rgba(60,38,22,0.5)"], [1.045, 7, "rgba(46,30,18,0.45)"], [1.07, 6, "rgba(36,24,14,0.4)"]]) {
+      ctx.beginPath(); boundPath(ctx, B, k); ctx.strokeStyle = c; ctx.lineWidth = w; ctx.stroke();
+    }
+    // 벼랑 끝: 안쪽 그림자 + 밝은 테두리
+    ctx.beginPath(); boundPath(ctx, B, 1);
+    ctx.strokeStyle = "rgba(20,12,6,0.35)"; ctx.lineWidth = 60; ctx.stroke();
+    ctx.strokeStyle = "#6b4a2e"; ctx.lineWidth = 12; ctx.stroke();
+    ctx.strokeStyle = "#b08a5c"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+  }
+
   function makeDecor(state) {
     const seed = state.seed;
     decor = [];
     let s = seed || 1;
     const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
     const T = state.town || { x0: 0, y0: 0, x1: 0, y1: 0 };
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 2600; i++) {
       const k = r();
       const d = {
         x: r() * C.WORLD_W, y: r() * C.WORLD_H, rot: r() * 6.28, s: 0.6 + r() * 0.8,
         k: k < 0.35 ? "crack" : k < 0.6 ? "pebble" : k < 0.78 ? "bone" : k < 0.92 ? "shrub" : "skull",
       };
-      if (d.x > T.x0 - 40 && d.x < T.x1 + 40 && d.y > T.y0 - 40 && d.y < T.y1 + 40) continue; // 도시 안은 건너뜀
+      if (d.x > T.x0 - 40 && d.x < T.x1 + 40 && d.y > T.y0 - 40 && d.y < T.y1 + 40 && inTown(state, d.x, d.y)) continue; // 도시 안은 건너뜀
+      if (EFD.World.outside(state, d.x, d.y, 10)) continue; // 절벽 밖도
       decor.push(d);
     }
     decorSeed = seed;
@@ -221,14 +256,11 @@ EFD.Render = (function () {
     // 바닥
     ctx.fillStyle = sandPattern;
     ctx.fillRect(0, 0, C.WORLD_W, C.WORLD_H);
-    // 맵 경계
-    ctx.strokeStyle = "rgba(60,30,15,0.8)";
-    ctx.lineWidth = 14;
-    ctx.strokeRect(-7, -7, C.WORLD_W + 14, C.WORLD_H + 14);
 
     for (const d of decor) if (inView(d.x, d.y, 30)) drawDecor(d);
     const rIn = (x, y, w, h) => x < cam.x + vw && x + w > cam.x - vw && y < cam.y + vh && y + h > cam.y - vh;
     drawTown(state, rIn);
+    drawBound(state);
 
     curFl = me ? me.fl || 0 : 0;
     // 1층(바깥 포함)
@@ -279,6 +311,7 @@ EFD.Render = (function () {
         ctx.restore();
       } else drawParticles(dt);
     }
+    if (curFl === 0) drawDoorHint(state, me);
     drawTexts(dt);
     ctx.restore();
 
@@ -374,9 +407,10 @@ EFD.Render = (function () {
       G[k].push(q);
       G.x0 = Math.min(G.x0, B.x - 40); G.y0 = Math.min(G.y0, B.y - 40); G.x1 = Math.max(G.x1, B.x + B.w + 40); G.y1 = Math.max(G.y1, B.y + B.h + 40);
     }
-    const src = {};
+    const src = {}, byId = new Map();
     for (const k of KINDS) src[k] = state[k];
-    grp = { src, list: [...map.values()] };
+    for (const q of state.rects) byId.set(q.id, q);
+    grp = { src, list: [...map.values()], byId };
     return grp.list;
   }
   function pushF(F) {
@@ -541,12 +575,19 @@ EFD.Render = (function () {
     ctx.stroke();
   }
 
-  // 문: 바닥 쪽 문턱 + 열린 문짝과 여닫는 호(도면 기호) + 바깥 발판
-  function drawDoors(list, rIn) {
-    const t = C.TOWN.wall;
+  // 문: 바닥 쪽 문턱 + 문짝 + 바깥 발판. 문짝은 경첩을 축으로 안쪽으로 열림 (doorAnim: 0 = 닫힘, 1 = 활짝)
+  const doorAnim = {};
+  function drawDoors(list, rIn, dt, still) {
+    const t = C.TOWN.wall, byId = grp && grp.byId;
     for (const b of list) {
       if (!b.doors || !rIn(b.x - 40, b.y - 40, b.w + 80, b.h + 80)) continue;
       for (const d of b.doors) {
+        const q = byId && byId.get(d.rid);
+        const broken = !q || q.dead;
+        const goal = broken || q.open ? 1 : 0;
+        const cur = doorAnim[d.rid] === undefined ? goal : doorAnim[d.rid];
+        // 열릴 땐 휙, 닫힐 땐 조금 천천히 (끝에서 살짝 느려짐)
+        const k = still ? cur : (doorAnim[d.rid] = cur + (goal - cur) * (dt ? 1 - Math.exp(-(goal > cur ? 11 : 9) * dt) : 1));
         const hor = d.side === "n" || d.side === "s";
         const inward = d.side === "n" || d.side === "w" ? 1 : -1; // 안쪽 방향 (+y 또는 +x)
         const out = -inward;
@@ -558,25 +599,70 @@ EFD.Render = (function () {
         // 문턱
         ctx.fillStyle = "#c9b79a";
         if (hor) ctx.fillRect(d.x - hw, d.y - t / 2, d.w, t); else ctx.fillRect(d.x - t / 2, d.y - hw, t, d.w);
-        // 문짝 (양쪽 문틀 기둥에서 안쪽으로 열림)
+        // 문틀 기둥
+        ctx.fillStyle = "#2a2018";
+        if (hor) { ctx.fillRect(d.x - hw - 3, d.y - t / 2 - 1, 5, t + 2); ctx.fillRect(d.x + hw - 2, d.y - t / 2 - 1, 5, t + 2); }
+        else { ctx.fillRect(d.x - t / 2 - 1, d.y - hw - 3, t + 2, 5); ctx.fillRect(d.x - t / 2 - 1, d.y + hw - 2, t + 2, 5); }
         const leaves = d.w > 100 ? 2 : 1, lw = d.w / leaves;
+        const ang = k * Math.PI / 2 * 0.95;
         for (let i = 0; i < leaves; i++) {
           const sgn = i === 0 ? 1 : -1;
-          const hx = hor ? d.x - sgn * hw : d.x + inward * (t / 2);
-          const hy = hor ? d.y + inward * (t / 2) : d.y - sgn * hw;
-          const ex = hor ? hx : hx + inward * lw, ey = hor ? hy + inward * lw : hy;
-          ctx.strokeStyle = "rgba(255,245,220,0.35)"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          const a0 = Math.atan2(ey - hy, ex - hx), a1 = hor ? (sgn > 0 ? 0 : Math.PI) : (sgn > 0 ? Math.PI / 2 : -Math.PI / 2);
-          ctx.arc(hx, hy, lw, Math.min(a0, a1), Math.max(a0, a1));
-          if (Math.abs(a0 - a1) > Math.PI) { ctx.beginPath(); ctx.arc(hx, hy, lw, Math.max(a0, a1), Math.min(a0, a1) + 6.283); }
-          ctx.stroke(); ctx.setLineDash([]);
-          ctx.strokeStyle = d.main ? "#7a4a26" : "#6a6058"; ctx.lineWidth = 5;
+          // 경첩 (문틀 한쪽 끝, 벽 가운데)
+          const hx = hor ? d.x - sgn * hw : d.x, hy = hor ? d.y : d.y - sgn * hw;
+          // 닫힌 방향(벽을 따라) → 열린 방향(안쪽)으로 돌림
+          const cx = hor ? sgn : 0, cy = hor ? 0 : sgn, ox = hor ? 0 : inward, oy = hor ? inward : 0;
+          const vx = cx * Math.cos(ang) + ox * Math.sin(ang), vy = cy * Math.cos(ang) + oy * Math.sin(ang);
+          const L = lw - (leaves > 1 ? 1 : 2);
+          if (broken) {
+            // 부서진 문: 경첩에 매달린 짧은 조각만
+            ctx.strokeStyle = "#5a3a22"; ctx.lineWidth = 5; ctx.lineCap = "round";
+            ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + vx * L * 0.3, hy + vy * L * 0.3); ctx.stroke();
+            ctx.lineCap = "butt";
+            continue;
+          }
+          // 여닫는 호 (살짝)
+          if (k > 0.05) {
+            ctx.strokeStyle = `rgba(255,245,220,${0.25 * k})`; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+            const a0 = Math.atan2(cy, cx), a1 = Math.atan2(vy, vx);
+            ctx.beginPath(); ctx.arc(hx, hy, L, Math.min(a0, a1), Math.max(a0, a1));
+            if (Math.abs(a0 - a1) > Math.PI) { ctx.beginPath(); ctx.arc(hx, hy, L, Math.max(a0, a1), Math.min(a0, a1) + 6.283); }
+            ctx.stroke(); ctx.setLineDash([]);
+          }
+          // 문짝: 그림자 + 판자 + 손잡이
+          const ex = hx + vx * L, ey = hy + vy * L;
+          const dmg = q.mhp ? 1 - q.hp / q.mhp : 0;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 9;
+          ctx.beginPath(); ctx.moveTo(hx + 2, hy + 3); ctx.lineTo(ex + 2, ey + 3); ctx.stroke();
+          ctx.strokeStyle = d.main ? "#7a4a26" : "#6a6058"; ctx.lineWidth = 7;
           ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(ex, ey); ctx.stroke();
-          circ(hx, hy, 3, "#2a2018");
+          ctx.strokeStyle = d.main ? "#a8693a" : "#8f857c"; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(hx + vx * 3, hy + vy * 3); ctx.lineTo(ex - vx * 3, ey - vy * 3); ctx.stroke();
+          ctx.lineCap = "butt";
+          if (dmg > 0.15) { // 금 간 자국
+            ctx.strokeStyle = `rgba(20,10,4,${0.3 + dmg * 0.6})`; ctx.lineWidth = 1.5; ctx.beginPath();
+            for (let c = 0; c < 1 + Math.floor(dmg * 4); c++) { const f = 0.2 + c * 0.2; ctx.moveTo(hx + vx * L * f - vy * 3, hy + vy * L * f + vx * 3); ctx.lineTo(hx + vx * L * (f + 0.06) + vy * 3, hy + vy * L * (f + 0.06) - vx * 3); }
+            ctx.stroke();
+          }
+          circ(ex - vx * 7, ey - vy * 7, 2.2, "#e8c86a"); // 손잡이
+          circ(hx, hy, 3, "#2a2018"); // 경첩
         }
       }
     }
+  }
+
+  // 가까운 문 위에 [E] 안내
+  function drawDoorHint(state, me) {
+    if (!me || !me.alive) return;
+    const q = EFD.World.doorNear(state, me);
+    if (!q) return;
+    const c = EFD.World.center(state, q);
+    const label = (EFD.Input && EFD.Input.isTouch ? "🚪 " : "[E] ") + (q.open ? "문 닫기" : "문 열기");
+    ctx.font = "900 13px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const w = ctx.measureText(label).width + 14;
+    ctx.fillStyle = "rgba(15,10,6,0.75)"; roundRect(c.x - w / 2, c.y - 44, w, 22, 6); ctx.fill();
+    ctx.fillStyle = q.open ? "#f1e4cc" : "#ffe08a"; ctx.fillText(label, c.x, c.y - 33);
+    ctx.textBaseline = "alphabetic";
   }
 
   // ── 한 층의 물건과 캐릭터 ──────────────────────────────
@@ -615,7 +701,7 @@ EFD.Render = (function () {
     if (fl === 0) for (const o of state.obstacles) if (inView(o.x, o.y, o.r * 1.4)) drawObstacle(o);
     eachFrame(state, rIn, (G, rI) => {
       drawRects(G.rects, rI, fl, dt);
-      if (fl === 0) drawDoors(G.buildings, rI);
+      if (fl === 0) drawDoors(G.buildings, rI, dt);
     });
 
     for (const e of state.enemies) if ((e.fl || 0) === fl && inView(e.x, e.y, e.r + 20)) drawEnemy(e, state);
@@ -679,7 +765,7 @@ EFD.Render = (function () {
 
   // 가구 색 (부서질 때 파편 색으로도 씀)
   const OBJ_COL = {
-    bench: "#7a5233",
+    bench: "#7a5233", door: "#7a4a26",
     sofa: "#6b4a7a", armchair: "#6b4a7a", tv: "#1d1d22", coffee: "#7a5233", bookshelf: "#5a3d26", plant: "#4f8a3a",
     fridge: "#a8c8d4", sink: "#9aa3a8", stove: "#3a3a3a", cupboard: "#8a6440", gas: "#c0392b", table: "#5e4128", chair: "#7a5233",
     bed: "#9b4d40", wardrobe: "#6a4a30", desk: "#8a6a48", nightstand: "#7a5233", bathtub: "#e8eef0", toilet: "#eef2f2", basin: "#e8eef0",
@@ -692,7 +778,7 @@ EFD.Render = (function () {
 
   function drawRects(list, rIn, fl, dt) {
     for (const r of list) {
-      if (r.dead || (r.fl || 0) !== fl || !rIn(r.x, r.y, r.w, r.h)) continue;
+      if (r.dead || r.k === "door" || (r.fl || 0) !== fl || !rIn(r.x, r.y, r.w, r.h)) continue;
       drawObj(r);
       if (r.mhp && r.hp < r.mhp) drawCracks(r);
       const f = objFlash[r.id];
@@ -1002,6 +1088,8 @@ EFD.Render = (function () {
       }
       drawAwnings(b, col);
       ctx.globalAlpha = 1;
+      // 지붕이 덮여 있어도 문이 열리고 닫히는 모습은 보이게 (문만 지붕 위에 한 번 더)
+      drawDoors([b], () => true, 0, true);
     }
     // 주유소 지붕
     for (const c of G.canopies) {
@@ -1082,6 +1170,12 @@ EFD.Render = (function () {
     for (const o of state.obstacles) if (o.k === "rock") { g.beginPath(); g.arc(o.x, o.y, o.r, 0, 6.28); g.fill(); }
     g.fillStyle = "#6b3a22";
     for (const o of state.obstacles) if (o.k === "wreck") g.fillRect(o.x - 20, o.y - 20, 40, 40);
+    // 절벽 밖
+    if (state.bound) {
+      g.beginPath(); g.rect(-100, -100, C.WORLD_W + 200, C.WORLD_H + 200); boundPath(g, state.bound, 1);
+      g.fillStyle = "#1c120b"; g.fill("evenodd");
+      g.beginPath(); boundPath(g, state.bound, 1); g.strokeStyle = "#8a6440"; g.lineWidth = 30; g.stroke();
+    }
     // 이름표
     const k = C.WORLD_W / size;
     g.textAlign = "center"; g.textBaseline = "middle";

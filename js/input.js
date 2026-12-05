@@ -8,13 +8,14 @@
  *   fire  : 사격 중인지
  *   dash  : 이번에 대시를 눌렀는지 (한 번만 true)
  *   reload: 이번에 재장전을 눌렀는지 (한 번만 true)
+ *   use   : 이번에 문 열기(E)를 눌렀는지 (한 번만 true)
  * ===================================================================== */
 var EFD = (globalThis.EFD = globalThis.EFD || {});
 
 EFD.Input = (function () {
   const keys = new Set();
   const mouse = { x: 0, y: 0, down: false, active: false };
-  let dashLatch = false, reloadLatch = false;
+  let dashLatch = false, reloadLatch = false, useLatch = false;
   let isTouch = false;
   let lastAim = 0;
 
@@ -32,6 +33,7 @@ EFD.Input = (function () {
       keys.add(k);
       if (k === "Space" || k === "ShiftLeft" || k === "ShiftRight") dashLatch = true;
       if (k === "KeyR") reloadLatch = true;
+      if (k === "KeyE") useLatch = true;
       if (k === "Space" || k.startsWith("Arrow")) e.preventDefault();
     });
     window.addEventListener("keyup", (e) => keys.delete(e.code));
@@ -98,6 +100,7 @@ EFD.Input = (function () {
 
   function pressDash() { dashLatch = true; }
   function pressReload() { reloadLatch = true; }
+  function pressUse() { useLatch = true; }
   function releaseAll() {
     keys.clear(); mouse.down = false;
     for (const k in sticks) { sticks[k].id = null; sticks[k].vx = sticks[k].vy = 0; }
@@ -114,13 +117,14 @@ EFD.Input = (function () {
         fire: !!(gp.buttons[7] && gp.buttons[7].pressed) || !!(gp.buttons[5] && gp.buttons[5].pressed),
         dash: !!((gp.buttons[0] && gp.buttons[0].pressed) || (gp.buttons[4] && gp.buttons[4].pressed) || (gp.buttons[6] && gp.buttons[6].pressed)),
         reload: !!(gp.buttons[2] && gp.buttons[2].pressed),
+        use: !!(gp.buttons[3] && gp.buttons[3].pressed),
         pause: !!(gp.buttons[9] && gp.buttons[9].pressed),
         map: !!(gp.buttons[8] && gp.buttons[8].pressed),
       };
     }
     return null;
   }
-  let padPrev = { dash: false, reload: false, pause: false, map: false };
+  let padPrev = { dash: false, reload: false, use: false, pause: false, map: false };
 
   /**
    * 현재 입력을 명령으로 만듭니다.
@@ -157,19 +161,20 @@ EFD.Input = (function () {
       if (pad.fire) fire = true;
       if (pad.dash && !padPrev.dash) dashLatch = true;
       if (pad.reload && !padPrev.reload) reloadLatch = true;
+      if (pad.use && !padPrev.use) useLatch = true;
       if (pad.pause && !padPrev.pause && EFD.Input.onPadPause) EFD.Input.onPadPause();
       if (pad.map && !padPrev.map && EFD.Input.onPadMap) EFD.Input.onPadMap();
       padPrev = pad;
     }
 
     lastAim = a;
-    const cmd = { mx, my, a, fire, dash: dashLatch, reload: reloadLatch };
-    dashLatch = false; reloadLatch = false;
+    const cmd = { mx, my, a, fire, dash: dashLatch, reload: reloadLatch, use: useLatch };
+    dashLatch = false; reloadLatch = false; useLatch = false;
     return cmd;
   }
 
   return {
-    init, command, pressDash, pressReload, releaseAll, sticks, STICK_R,
+    init, command, pressDash, pressReload, pressUse, releaseAll, sticks, STICK_R,
     get isTouch() { return isTouch; },
     get usingPad() { return !!readPad(); },
     onPadPause: null,

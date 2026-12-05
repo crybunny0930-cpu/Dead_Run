@@ -102,6 +102,8 @@ body.touch.playing #touchBtns{display:flex}
 #touchBtns button{width:76px;height:76px;border-radius:50%;border:3px solid #ffffff55;background:#00000055;font-weight:900;font-size:15px;color:#fff;touch-action:none}
 #touchBtns button:active,#touchBtns button.on{background:#d99a3a88}
 #btnReload{width:58px!important;height:58px!important;font-size:13px!important}
+#btnUse{width:64px!important;height:64px!important;font-size:13px!important;display:none;background:#2f6b4a99!important}
+#btnUse.show{display:block}
 body.touch #ammo{bottom:calc(max(18px,env(safe-area-inset-bottom)) + 6px)}
 .touchHint{position:fixed;bottom:35%;font-size:13px;color:#fff8;text-align:center;width:40%;pointer-events:none}
 #hintL{left:0}#hintR{right:0}
@@ -160,7 +162,7 @@ body.touch .card .key{display:none}
 </div>
 <button id="btnPause" aria-label="일시정지">II</button>
 <button id="btnMap" aria-label="지도">🗺️ 지도</button>
-<div id="touchBtns"><button id="btnReload">장전</button><button id="btnDash">대시</button></div>
+<div id="touchBtns"><button id="btnUse">🚪 문</button><button id="btnReload">장전</button><button id="btnDash">대시</button></div>
 
 <!-- ── 레벨업 ── -->
 <div id="levelup" class="screen dim" hidden>
@@ -218,15 +220,17 @@ body.touch .card .key{display:none}
       <span>🖱️ 마우스</span><span>조준 · 왼쪽 클릭(누르고 있기) 사격</span>
       <span><kbd>Space</kbd> / <kbd>Shift</kbd> / 우클릭</span><span>대시 (순간 무적)</span>
       <span><kbd>R</kbd></span><span>재장전 (탄이 떨어지면 자동)</span>
+      <span><kbd>E</kbd></span><span>문 열기/닫기 (문 가까이에서. 모바일은 🚪 문 버튼)</span>
       <span><kbd>M</kbd></span><span>지도 열기/닫기 (지도를 보는 동안에도 좀비는 움직입니다)</span>
       <span><kbd>Esc</kbd> / <kbd>P</kbd></span><span>일시정지</span>
       <span>📱 터치</span><span>화면 왼쪽 드래그 = 이동, 오른쪽 드래그 = 조준·사격. 손을 떼면 가까운 좀비를 자동 조준·사격</span>
-      <span>🎮 게임패드</span><span>왼쪽 스틱 이동 · 오른쪽 스틱 조준 · RT 사격 · A/LB 대시 · X 재장전 · Back 지도</span>
+      <span>🎮 게임패드</span><span>왼쪽 스틱 이동 · 오른쪽 스틱 조준 · RT 사격 · A/LB 대시 · X 재장전 · Y 문 · Back 지도</span>
     </div>
     <h2>좀비 도감</h2>
     <div class="zlist" id="zlist"></div>
-    <p class="sub">💡 폭탄 좀비는 죽을 때도 터집니다. 가까이서 쏘지 마세요. 대시 중엔 무적이니 포위되면 대시로 빠져나가세요. 건물에 숨어도 좀비는 문을 찾아 들어옵니다. 지붕 아래 좀비는 들어가기 전까지 보이지 않아요.</p>
-    <p class="sub">🚪 <b>문</b>은 지붕 가장자리의 <b>줄무늬 차양과 ▲ 화살표</b>로 표시됩니다 (빨간 차양 = 정문, 파란 차양 = 뒷문). 지도(M)에서는 흰 점이 문입니다.<br>
+    <p class="sub">💡 폭탄 좀비는 죽을 때도 터집니다. 가까이서 쏘지 마세요. 대시 중엔 무적이니 포위되면 대시로 빠져나가세요. 건물에 숨어도 좀비는 문을 찾아옵니다. 문을 닫아 두면 좀비가 두드려 부술 때까지 버틸 수 있어요 (문은 총으로도 부서집니다). 지붕 아래 좀비는 들어가기 전까지 보이지 않아요.</p>
+    <p class="sub">🚪 <b>문</b>은 지붕 가장자리의 <b>줄무늬 차양과 ▲ 화살표</b>로 표시됩니다 (빨간 차양 = 정문, 파란 차양 = 뒷문). 지도(M)에서는 흰 점이 문입니다. 문은 처음엔 닫혀 있고 <b>E</b>로 엽니다.<br>
+    🏜️ 맵 가장자리는 <b>절벽</b>이라 넘어갈 수 없습니다.<br>
     🏠 <b>▲ 계단</b>(노란 화살표)은 위층으로, <b>▼ 계단</b>(파란 화살표)은 아래층·지하로 갑니다. 몇몇 집·마트·큰 가게에는 <b>지하실</b>이 있어요 (어두우니 조심). 좀비도 계단을 타고 따라옵니다.<br>
     🪑 가구는 대부분 총으로 부술 수 있고, 옷장·냉장고·상자 등에서는 경험치가 나오기도 합니다.
     <b style="color:#ff7a5a">❗ 표시가 있는 가스통·드럼통</b>은 쏘면 폭발해 주변 좀비와 가구를 날려 버립니다. 너무 가까이 있으면 나도 다칩니다.</p>

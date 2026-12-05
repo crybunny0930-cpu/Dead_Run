@@ -306,6 +306,11 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     if (EFD.World.stairs(s, p)) ev(s, { t: "floor", pid: p.id, fl: p.fl, x: p.x, y: p.y });
 
     // 재장전
+    // 문 열기/닫기 (E키)
+    if (inp.use) {
+      const q = EFD.World.doorNear(s, p), r = q && EFD.World.useDoor(s, p);
+      if (r) { const c = EFD.World.center(s, q); ev(s, { t: "door", pid: p.id, id: q.id, r, x: c.x, y: c.y, fl: 0 }); }
+    }
     if (p.reloadT > 0) {
       p.reloadT -= DT;
       if (p.reloadT <= 0) { p.reloadT = 0; p.ammo = st.magSize; ev(s, { t: "reloaded", pid: p.id }); }
@@ -409,7 +414,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     }
     if (x < 0) {
       // 빈 땅이 없으면 그 자리 건물을 치움 (안전장치)
-      x = clamp(cx + E.zoneDist, 300, C.WORLD_W - 300); y = cy;
+      // (맵 가운데 쪽으로: 경계 절벽 밖에 생기지 않게)
+      const a = Math.atan2(C.WORLD_H / 2 - cy, C.WORLD_W / 2 - cx), d = Math.min(E.zoneDist, Math.hypot(C.WORLD_W / 2 - cx, C.WORLD_H / 2 - cy) + E.zoneDist * 0.5);
+      x = clamp(cx + Math.cos(a) * d, 300, C.WORLD_W - 300); y = clamp(cy + Math.sin(a) * d, 300, C.WORLD_H - 300);
       EFD.World.clearArea(s, x, y, E.zoneR);
     }
     s.escape = { x, y, r: E.zoneR, hold: 0, need: E.holdTime };
