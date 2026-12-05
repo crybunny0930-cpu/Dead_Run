@@ -24,6 +24,27 @@ EFD.World = (function () {
   const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   const grow = (r, m) => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
 
+  // 지하층 번호 (위층 번호와 겹치지 않게 맨 뒤 번호를 씀)
+  const BASE = C.HOUSE.floorChance.length;
+  const hasFloor = (b, f) => f === 0 || f < (b.floors || 1) || (b.basement !== undefined && b.basement === f);
+  const floorName = (b, f) => (f === BASE ? "지하" : `${f + 1}층`);
+  const floorHeight = (f) => (f === BASE ? -1 : f);
+
+  /**
+   * 계단 기하. 계단 st = {x,y,w,h, fl(출발 층 A), to(도착 층 B), dir}
+   *  dir: A층에서 이 방향으로 걸어가 끝에 닿으면 B층으로 감 (n/s/e/w)
+   *  B층에서는 반대로 걸어 나와 시작 쪽 끝에 닿으면 A층으로 돌아감
+   *  a = 시작 끝(0)에서 먼 끝(L)까지의 거리, c = 가로 방향 좌표
+   */
+  function geo(st) {
+    const v = st.dir === "n" || st.dir === "s";
+    const L = v ? st.h : st.w, c0 = v ? st.x : st.y, c1 = v ? st.x + st.w : st.y + st.h;
+    const toA = (x, y) => (st.dir === "n" ? st.y + st.h - y : st.dir === "s" ? y - st.y : st.dir === "e" ? x - st.x : st.x + st.w - x);
+    const pt = (a, c) => (st.dir === "n" ? { x: c, y: st.y + st.h - a } : st.dir === "s" ? { x: c, y: st.y + a } : st.dir === "e" ? { x: st.x + a, y: c } : { x: st.x + st.w - a, y: c });
+    const box = (a0, a1, cc0, cc1) => { const p = pt(a0, cc0), q = pt(a1, cc1); return { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) }; };
+    return { v, L, c0, c1, cm: (c0 + c1) / 2, toA, pt, box };
+  }
+
   const SHOP_NAMES = ["편의점", "약국", "철물점", "분식집", "세탁소", "PC방", "총포사", "전당포", "카페", "미용실", "부동산", "정육점", "꽃집", "빵집",
     "안경점", "서점", "문구점", "치킨집", "국밥집", "노래방", "수리점", "옷가게", "신발가게", "휴대폰 가게", "사진관", "열쇠점", "중국집", "피자가게", "헬스장"];
   const SHOP_TYPE = {
@@ -69,6 +90,8 @@ EFD.World = (function () {
     hardware: [W("workbench", 70, 28), W("shelf", 62, 22, 1, 2), W("crate", 34, 34, 1, 3)],
     karaoke: [W("sofa", 90, 34), W("tv", 60, 18), M("coffee", 50, 28)],
     gym: [M("gym", 34, 62, 1, 3), W("mirror", 66, 20, 0, 1)],
+    cellar: [W("shelf", 66, 22, 1, 2), W("crate", 34, 34, 2, 4), W("barrel", 26, 26, 0, 2), W("workbench", 70, 28, 0, 1), W("washer", 32, 32, 0, 1), W("gas", 18, 18, 0, 1)],
+    stock: [W("shelf", 62, 22, 2, 4), W("crate", 34, 34, 3, 6), W("fridge", 38, 34, 0, 2), W("barrel", 26, 26, 0, 2), M("cart", 30, 44, 0, 1)],
     martx: [M("cart", 30, 44, 2, 4), W("crate", 34, 34, 2, 5), W("barrel", 26, 26, 0, 1)],
   };
   const FIXED = { wall: 1, rail: 1, ruin: 1 }; // 길이 막혀도 치우면 안 되는 것
@@ -197,10 +220,10 @@ EFD.World = (function () {
     const opp = { n: "s", s: "n", e: "w", w: "e" };
 
     /** 건물 외벽 (1층에만 문). 반환값에 문 앞 비워둘 자리(zones)와 문 안쪽 지점(keys) */
-    const building = (x, y, w, h, kind, name, doors, floors) => {
+    const building = (x, y, w, h, kind, name, doors, floors, basement) => {
       const t = TW.wall, id = s.buildings.length + 1;
       floors = floors || 1;
-      const rec = { id, x, y, w, h, kind, name, floors, doors: [], pal: { roof: RI(0, 7), wall: RI(0, 5), floor: RI(0, 5), type: pick(["gable", "gable", "hip", "flat"]), dir: rnd(s) < 0.5 ? 0 : 1 } };
+      const rec = { id, x, y, w, h, kind, name, floors, basement: basement ? BASE : undefined, doors: [], pal: { roof: RI(0, 7), wall: RI(0, 5), floor: RI(0, 5), type: pick(["gable", "gable", "hip", "flat"]), dir: rnd(s) < 0.5 ? 0 : 1 } };
       s.buildings.push(rec);
       const g = { n: [], s: [], e: [], w: [] }, zones = [], keys = [];
       for (const d of doors) {
@@ -219,7 +242,10 @@ EFD.World = (function () {
           keys.push({ x: d.side === "w" ? x + t + 18 : x + w - t - 18, y: cc });
         }
       }
-      for (let f = 0; f < floors; f++) {
+      const fls = [];
+      for (let f = 0; f < floors; f++) fls.push(f);
+      if (basement) fls.push(BASE);
+      for (const f of fls) {
         const gg = f === 0 ? g : { n: [], s: [], e: [], w: [] };
         wallH(x, x + w, y, t, gg.n, id, "wall", f);
         wallH(x, x + w, y + h - t, t, gg.s, id, "wall", f);
@@ -232,6 +258,60 @@ EFD.World = (function () {
 
     // 문 앞은 비워 둠
     const nearDoor = (x, y, r) => s.buildings.some((b) => b.doors.some((d) => Math.hypot(d.x - x, d.y - y) < r + d.w / 2 + 40));
+    // 문 앞 비워둘 자리 (building과 같은 계산, 건물을 만들기 전에 씀)
+    const doorZones = (x, y, w, h, doors) => doors.map((d) => {
+      const t = TW.wall, dw = d.w || TW.door;
+      if (d.side === "n" || d.side === "s") { const cc = clamp(x + d.at * w, x + t + dw / 2, x + w - t - dw / 2); return { x: cc - dw / 2 - 8, y: d.side === "n" ? y + t : y + h - t - 56, w: dw + 16, h: 56 }; }
+      const cc = clamp(y + d.at * h, y + t + dw / 2, y + h - t - dw / 2);
+      return { x: d.side === "w" ? x + t : x + w - t - 56, y: cc - dw / 2 - 8, w: 56, h: dw + 16 };
+    });
+    const SW = 84, SL = 112; // 계단 폭(난간 포함, 실제 통로 68) · 길이
+    /** 계단 후보가 쓸 수 있는지 검사. avoidA = A층에서 피할 것, others = 이미 놓인 계단 */
+    const fitStair = (st, inner, avoidA, others) => {
+      const g = geo(st);
+      st.res = g.box(-64, g.L + 64, g.c0 - 4, g.c1 + 4);  // 계단 + 양쪽 끝 64 (가구 금지)
+      st.res.stair = true;
+      const resA = g.box(-68, g.L + 4, g.c0, g.c1);            // A층에서 실제로 쓰는 곳
+      const resB = g.box(-4, g.L + 64, g.c0, g.c1);            // B층 도착 자리
+      const inn = { x: inner.x - 1, y: inner.y - 1, w: inner.w + 2, h: inner.h + 2 };
+      const within = (r) => r.x >= inn.x && r.y >= inn.y && r.x + r.w <= inn.x + inn.w && r.y + r.h <= inn.y + inn.h;
+      if (!within(resA) || !within(resB)) return null;
+      if (avoidA.some((z) => overlap(z, resA))) return null;
+      const share = (o) => [o.fl, o.to].some((f) => f === st.fl || f === st.to);
+      // 같은 층을 쓰는 계단끼리는 옆으로도 사람이 지나갈 틈(40)을 둠 (층이 둘로 갈라지지 않게)
+      const wide = g.box(-64, g.L + 64, g.c0 - 44, g.c1 + 44);
+      if (others.some((o) => share(o) && overlap(o.res, wide))) return null;
+      return st;
+    };
+    /** 벽을 따라 놓는 계단 후보 하나 (dir 방향으로 올라가거나 내려감) */
+    const stairCand = (inner, dir, wall, fl, to, id) => {
+      const v = dir === "n" || dir === "s";
+      const w = v ? SW : SL, h = v ? SL : SW;
+      let x, y;
+      if (v) { x = wall === "w" ? inner.x : wall === "e" ? inner.x + inner.w - w : R(inner.x, inner.x + inner.w - w); y = R(inner.y + 70, inner.y + inner.h - 70 - h); }
+      else { y = wall === "n" ? inner.y : wall === "s" ? inner.y + inner.h - h : R(inner.y, inner.y + inner.h - h); x = R(inner.x + 70, inner.x + inner.w - 70 - w); }
+      return { x, y, w, h, fl, to, dir, b: id };
+    };
+    /** 계단을 맵에 넣고 난간을 세움 (A층: 양옆 + 먼 끝 / B층: 양옆 + 시작 끝) */
+    const addStair = (st) => {
+      s.stairs.push({ x: st.x, y: st.y, w: st.w, h: st.h, fl: st.fl, to: st.to, dir: st.dir, b: st.b });
+      const g = geo(st), id = st.b;
+      for (const f of [st.fl, st.to]) {
+        const r1 = g.box(0, g.L, g.c0, g.c0 + 8), r2 = g.box(0, g.L, g.c1 - 8, g.c1);
+        rect(r1.x, r1.y, r1.w, r1.h, "rail", id, f);
+        rect(r2.x, r2.y, r2.w, r2.h, "rail", id, f);
+        const cap = f === st.fl ? g.box(g.L, g.L + 8, g.c0, g.c1) : g.box(-8, 0, g.c0, g.c1);
+        rect(cap.x, cap.y, cap.w, cap.h, "rail", id, f);
+      }
+    };
+    /** 계단 양쪽의 "꼭 이어져야 하는 지점" (층별) */
+    const stairKeys = (st, f) => {
+      const g = geo(st), out = [];
+      if (st.fl === f) out.push(g.pt(14, g.cm), g.pt(-34, g.cm));
+      if (st.to === f) out.push(g.pt(g.L - 22, g.cm), g.pt(g.L + 34, g.cm));
+      return out;
+    };
+
     const wreck = (x, y, rot) => {
       for (const o of s.obstacles) if (Math.hypot(o.x - x, o.y - y) < o.r + 50) return;
       if (nearDoor(x, y, 40)) return;
@@ -439,7 +519,8 @@ EFD.World = (function () {
           gc = area.x + R(46, area.w - 46);
           dz = { x: gc - 40, y: pos - 46, w: 80, h: IW + 92 };
         }
-        if (avoid.some((z) => overlap(z, line))) continue;
+        // 계단 옆에 방 벽을 세우면 좁은 틈만 남으니 계단과는 넉넉히 띄움
+        if (avoid.some((z) => overlap(z.stair ? grow(z, 48) : z, line))) continue;
         if (vert) {
           wallV(line.x, area.y, area.y + area.h, IW, [[gc - 32, gc + 32]], id, "wall", fl);
           keys.push({ x: line.x + IW / 2, y: gc });
@@ -458,6 +539,15 @@ EFD.World = (function () {
       rooms.push(area);
     }
 
+    // 가게·마트 지하 창고: 방을 나누고 창고 물건으로 채움
+    function fillBasement(B, inner, st) {
+      const keys = stairKeys(st, BASE), rooms = [], dz = [];
+      splitRooms(inner, [st.res], B.id, BASE, rooms, dz, keys, 0);
+      const placed = [];
+      for (const r of rooms) furnish(r, ROOM.stock, B.id, BASE, [st.res].concat(dz), placed);
+      ensureWalkable(B, BASE, keys);
+    }
+
     // ── 집 한 채 (방 여러 개, 층과 계단) ──
     function makeHouse(x, y, w, h, doorSide) {
       const t = TW.wall, id = s.buildings.length + 1;
@@ -469,65 +559,47 @@ EFD.World = (function () {
       if (rnd(s) < 0.5) doors.push({ side: opp[doorSide], at: R(0.3, 0.7), w: 64 });
 
       // 문 앞 자리를 미리 계산 (계단이 문을 막지 않도록)
-      const preZones = doors.map((d) => {
-        const dw = d.w || TW.door;
-        if (d.side === "n" || d.side === "s") { const cc = clamp(x + d.at * w, x + t + dw / 2, x + w - t - dw / 2); return { x: cc - dw / 2 - 8, y: d.side === "n" ? y + t : y + h - t - 56, w: dw + 16, h: 56 }; }
-        const cc = clamp(y + d.at * h, y + t + dw / 2, y + h - t - dw / 2);
-        return { x: d.side === "w" ? x + t : x + w - t - 56, y: cc - dw / 2 - 8, w: 56, h: dw + 16 };
-      });
+      const preZones = doorZones(x, y, w, h, doors);
 
-      // 계단: 바깥벽을 따라 세로로, 북쪽으로 올라감
-      const SW = 56, SL = 112;
+      // 계단: 옆벽을 따라 세로로 (북쪽 또는 남쪽으로 오름)
       const stairs = [];
       let sd = doorSide === "w" || doorSide === "e" ? opp[doorSide] : rnd(s) < 0.5 ? "w" : "e";
-      for (let k = 0; k < floors - 1; k++) {
-        let st = null;
-        for (let tries = 0; tries < 30 && !st; tries++) {
+      const place = (fl, to) => {
+        for (let tries = 0; tries < 30; tries++) {
           if (tries === 15) sd = opp[sd]; // 한쪽 벽이 안 되면 반대쪽 벽에
-          const sx = sd === "w" ? inner.x : inner.x + inner.w - SW;
-          const lo = inner.y + 66, hi = inner.y + inner.h - 66 - SL;
-          if (hi <= lo) break;
-          const sy = R(lo, hi);
-          const res = { x: sd === "w" ? sx : sx - 20, y: sy - 64, w: SW + 20, h: SL + 128 };
-          // 1층 문 앞과 겹치면 안 됨 (1층에서 쓰는 건 계단과 그 남쪽 입구 쪽뿐)
-          const res0 = { x: res.x, y: sy - 4, w: res.w, h: SL + 68 };
-          if (k === 0 && preZones.some((z) => overlap(z, res0))) continue;
-          if (stairs.some((o) => overlap(o.res, res))) continue;
-          st = { x: sx, y: sy, w: SW, h: SL, fl: k, b: id, side: sd, res };
+          // 지하 계단은 가로(앞뒤 벽을 따라)로도 놓아 봄
+          const horiz = to === BASE && tries % 2 === 1;
+          const dir = horiz ? (rnd(s) < 0.5 ? "e" : "w") : rnd(s) < 0.5 ? "n" : "s";
+          const st = fitStair(stairCand(inner, dir, horiz ? (rnd(s) < 0.5 ? "n" : "s") : sd, fl, to, id), inner, fl === 0 ? preZones : [], stairs);
+          if (st) { stairs.push(st); sd = opp[sd]; return st; }
         }
-        if (!st) { floors = k + 1; break; }
-        stairs.push(st);
-        sd = opp[sd];
-      }
+        return null;
+      };
+      for (let k = 0; k < floors - 1; k++) if (!place(k, k + 1)) { floors = k + 1; break; }
+      // 지하실
+      const basement = rnd(s) < C.HOUSE.basementChance && !!place(0, BASE);
 
       const name = floors === 1 ? "단층 주택" : floors === 2 ? "2층 주택" : "3층 빌라";
-      const B = building(x, y, w, h, "house", name, doors, floors);
-      for (const st of stairs) {
-        s.stairs.push({ x: st.x, y: st.y, w: st.w, h: st.h, fl: st.fl, b: id, side: st.side });
-        const rx = st.side === "w" ? st.x + st.w - 8 : st.x;
-        // 아래층: 안쪽 난간 + 북쪽 막힘 / 위층: 안쪽 난간 + 남쪽 막힘 (구멍)
-        rect(rx, st.y, 8, st.h, "rail", id, st.fl);
-        rect(st.x, st.y - 8, st.w, 8, "rail", id, st.fl);
-        rect(rx, st.y, 8, st.h, "rail", id, st.fl + 1);
-        rect(st.x, st.y + st.h, st.w, 8, "rail", id, st.fl + 1);
-      }
+      const B = building(x, y, w, h, "house", name, doors, floors, basement);
+      for (const st of stairs) addStair(st);
 
-      for (let f = 0; f < floors; f++) {
+      const fls = [];
+      for (let f = 0; f < floors; f++) fls.push(f);
+      if (basement) fls.push(BASE);
+      for (const f of fls) {
         const avoid = [];
         const keys = [];
         if (f === 0) { avoid.push(...B.zones); keys.push(...B.keys); }
-        for (const st of stairs) {
-          const cx = st.x + st.w / 2;
-          if (st.fl === f) { avoid.push(st.res); keys.push({ x: cx, y: st.y + st.h - 14 }, { x: cx, y: st.y + st.h + 34 }); }
-          if (st.fl + 1 === f) { avoid.push(st.res); keys.push({ x: cx, y: st.y + 22 }, { x: cx, y: st.y - 34 }); }
-        }
+        for (const st of stairs) if (st.fl === f || st.to === f) { avoid.push(st.res); keys.push(...stairKeys(st, f)); }
         const rooms = [], dz = [];
         splitRooms(inner, avoid.slice(), id, f, rooms, dz, keys, 0);
         const zonesAll = avoid.concat(dz);
         // 방 종류 정하기
         const byArea = rooms.slice().sort((a, b) => b.w * b.h - a.w * a.h);
         const type = new Map();
-        if (f === 0) {
+        if (f === BASE) {
+          byArea.forEach((r, i) => type.set(r, i === 0 || rnd(s) < 0.5 ? "cellar" : "storage"));
+        } else if (f === 0) {
           const front = byArea.find((r) => B.zones.some((z) => overlap(grow(r, 4), z))) || byArea[0];
           type.set(front, "living");
           const rest = byArea.filter((r) => r !== front);
@@ -538,7 +610,7 @@ EFD.World = (function () {
           if (byArea.length >= 3 || (byArea.length === 2 && rnd(s) < 0.5)) type.set(byArea[byArea.length - 1], "bathroom");
           byArea.forEach((r) => { if (!type.has(r)) type.set(r, rnd(s) < 0.65 ? "bedroom" : rnd(s) < 0.5 ? "study" : "storage"); });
         }
-        if (rooms.length === 1) type.set(rooms[0], f === 0 ? "living" : "bedroom");
+        if (rooms.length === 1) type.set(rooms[0], f === 0 ? "living" : f === BASE ? "cellar" : "bedroom");
         const placed = [];
         for (const r of rooms) furnish(r, ROOM[type.get(r)], id, f, zonesAll, placed);
         ensureWalkable(B, f, keys);
@@ -615,20 +687,36 @@ EFD.World = (function () {
         const top = rnd(s) < 0.5;
         const bx = b.x + 30, by = top ? b.y + 15 : b.y + b.h - 15 - h;
         const front = top ? "s" : "n";
-        const B = building(bx, by, w, h, "mart", uniq(MART_NAMES), [
-          { side: front, at: 0.5, w: 120 }, { side: opp[front], at: 0.85 }, { side: "w", at: 0.5 }, { side: "e", at: 0.62 },
-        ]);
-        const id = B.id, placed = [];
-        const add = (x, y, ww, hh, k) => { placed.push({ x, y, w: ww, h: hh }); rect(x, y, ww, hh, k, id, 0); };
+        const doors = [{ side: front, at: 0.5, w: 120 }, { side: opp[front], at: 0.85 }, { side: "w", at: 0.5 }, { side: "e", at: 0.62 }];
+        const inner = { x: bx + t, y: by + t, w: w - 2 * t, h: h - 2 * t };
+        // 고정 가구 위치를 먼저 계산 (지하 계단 자리를 피하려고)
+        const plan = [];
+        const P = (x, y, ww, hh, k) => plan.push({ x, y, w: ww, h: hh, k });
         const iy0 = by + t, iy1 = by + h - t;
         const sy0 = top ? iy0 + 50 : iy0 + 95, sy1 = top ? iy1 - 95 : iy1 - 50;
-        for (let k = 0; k < 4; k++) add(bx + t + 70 + k * 78, sy0, 22, sy1 - sy0, "shelf");
-        add(bx + w - t - 26, iy0 + 30, 24, (iy1 - iy0) * 0.38, "fridge");
+        for (let k = 0; k < 4; k++) P(bx + t + 70 + k * 78, sy0, 22, sy1 - sy0, "shelf");
+        P(bx + w - t - 26, iy0 + 30, 24, (iy1 - iy0) * 0.38, "fridge");
         const cy = top ? iy1 - 62 : iy0 + 38;
-        add(bx + w * 0.16, cy, 70, 24, "counter");
-        add(bx + w * 0.72, cy, 70, 24, "counter");
+        P(bx + w * 0.16, cy, 70, 24, "counter");
+        P(bx + w * 0.72, cy, 70, 24, "counter");
+        // 지하 창고 계단 (자리가 없으면 진열대 하나를 빼고 다시)
+        let st = null;
+        if (rnd(s) < C.HOUSE.martBasement) {
+          const pre = doorZones(bx, by, w, h, doors), nid = s.buildings.length + 1;
+          for (let round = 0; round < 2 && !st; round++) {
+            if (round === 1) { plan.splice(3, 1); plan.pop(); } // 진열대 하나, 계산대 하나를 빼서 자리 만들기
+            for (let tries = 0; tries < 40 && !st; tries++)
+              st = fitStair(stairCand(inner, pick(["n", "s", "e", "w"]), null, 0, BASE, nid), inner, pre.concat(plan.map((q) => grow(q, 30))), []);
+          }
+        }
+        const B = building(bx, by, w, h, "mart", uniq(MART_NAMES), doors, 1, !!st);
+        const id = B.id, placed = [];
+        const add = (x, y, ww, hh, k) => { placed.push({ x, y, w: ww, h: hh }); rect(x, y, ww, hh, k, id, 0); };
+        for (const q of plan) add(q.x, q.y, q.w, q.h, q.k);
+        if (st) { addStair(st); placed.push(st.res); }
         furnish({ x: bx + t, y: iy0, w: w - 2 * t, h: iy1 - iy0 }, ROOM.martx, id, 0, B.zones, placed);
-        ensureWalkable(B, 0, B.keys);
+        ensureWalkable(B, 0, st ? B.keys.concat(stairKeys(st, 0)) : B.keys);
+        if (st) fillBasement(B, inner, st);
         const ly = top ? by + h + 15 : b.y + 10, lh = b.h - h - 40;
         s.lots.push({ x: b.x + 10, y: ly, w: b.w - 20, h: lh });
         const cars = 1 + Math.floor(rnd(s) * 3);
@@ -650,9 +738,19 @@ EFD.World = (function () {
             const doors = [{ side: out, at: span > 1 ? R(0.2, 0.35) : R(0.35, 0.65) }];
             const dine = kind === "food" || kind === "cafe";
             if (dine ? span > 1 && rnd(s) < 0.35 : rnd(s) < 0.6) doors.push({ side: opp[out], at: span > 1 ? R(0.82, 0.9) : R(0.3, 0.7), w: 64 });
-            const B = building(ux, sy, w2, sh, "shop", nm, doors);
-            furnish({ x: ux + t, y: sy + t, w: w2 - 2 * t, h: sh - 2 * t }, ROOM[kind], B.id, 0, B.zones, []);
-            ensureWalkable(B, 0, B.keys);
+            // 두 칸짜리 가게는 뒷벽을 따라 지하 창고 계단 (가로)
+            const inner = { x: ux + t, y: sy + t, w: w2 - 2 * t, h: sh - 2 * t };
+            let st = null;
+            if (span > 1 && rnd(s) < C.HOUSE.shopBasement) {
+              const pre = doorZones(ux, sy, w2, sh, doors), nid = s.buildings.length + 1;
+              for (let tries = 0; tries < 30 && !st; tries++)
+                st = fitStair(stairCand(inner, rnd(s) < 0.5 ? "e" : "w", opp[out], 0, BASE, nid), inner, pre, []);
+            }
+            const B = building(ux, sy, w2, sh, "shop", nm, doors, 1, !!st);
+            if (st) addStair(st);
+            furnish(inner, ROOM[kind], B.id, 0, st ? B.zones.concat([st.res]) : B.zones, st ? [st.res] : []);
+            ensureWalkable(B, 0, st ? B.keys.concat(stairKeys(st, 0)) : B.keys);
+            if (st) fillBasement(B, inner, st);
             u += span;
           }
         }
@@ -864,16 +962,16 @@ EFD.World = (function () {
     const list = I.cells[cx + cy * I.cols].st;
     const f = o.fl || 0;
     for (const st of list) {
-      if (o.x < st.x || o.x > st.x + st.w) continue;
-      const mx = clamp(o.x, st.x + o.r, st.x + st.w - o.r);
-      if (st.fl === f && o.y > st.y && o.y < st.y + o.r + 10) {
-        o.fl = f + 1; o.x = mx; o.y = st.y - o.r - 4;
-        return 1;
-      }
-      if (st.fl + 1 === f && o.y < st.y + st.h && o.y > st.y + st.h - o.r - 10) {
-        o.fl = st.fl; o.x = mx; o.y = st.y + st.h + o.r + 4;
-        return -1;
-      }
+      if (st.fl !== f && st.to !== f) continue;
+      if (o.x < st.x || o.x > st.x + st.w || o.y < st.y || o.y > st.y + st.h) continue;
+      const g = geo(st), a = g.toA(o.x, o.y);
+      const c = clamp(g.v ? o.x : o.y, g.c0 + 8 + o.r, g.c1 - 8 - o.r);
+      let p = null, nf = f;
+      if (st.fl === f && a > g.L - o.r - 10) { p = g.pt(g.L + o.r + 4, c); nf = st.to; }
+      else if (st.to === f && a < o.r + 10) { p = g.pt(-o.r - 4, c); nf = st.fl; }
+      if (!p) continue;
+      o.fl = nf; o.x = p.x; o.y = p.y;
+      return floorHeight(nf) > floorHeight(f) ? 1 : -1;
     }
     return 0;
   }
@@ -910,7 +1008,7 @@ EFD.World = (function () {
   function navBlocked(s, f, cx, cy) {
     if (f > 0) {
       let inside = false;
-      for (const b of s.buildings) if (b.floors > f && cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h) { inside = true; break; }
+      for (const b of s.buildings) if (hasFloor(b, f) && cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h) { inside = true; break; }
       if (!inside) return true;
     }
     const m = 6;
@@ -921,13 +1019,13 @@ EFD.World = (function () {
   function buildNav(s, I) {
     const cols = Math.ceil(C.WORLD_W / NC), rows = Math.ceil(C.WORLD_H / NC), n = cols * rows;
     let F = 1;
-    for (const b of s.buildings) F = Math.max(F, b.floors || 1);
+    for (const b of s.buildings) F = Math.max(F, b.floors || 1, b.basement !== undefined ? b.basement + 1 : 1);
     const blk = new Uint8Array(F * n);
     // 2층 이상은 건물 안만 갈 수 있음
     for (let f = 1; f < F; f++) {
       blk.fill(1, f * n, (f + 1) * n);
       for (const b of s.buildings) {
-        if ((b.floors || 1) <= f) continue;
+        if (!hasFloor(b, f)) continue;
         for (let y = Math.floor(b.y / NC); y <= Math.floor((b.y + b.h) / NC); y++)
           for (let x = Math.floor(b.x / NC); x <= Math.floor((b.x + b.w) / NC); x++) {
             const cx = (x + 0.5) * NC, cy = (y + 0.5) * NC;
@@ -971,10 +1069,20 @@ EFD.World = (function () {
       hasRev[to] = 1;
     };
     for (const st of s.stairs || []) {
-      const cx = st.x + st.w / 2, f = st.fl;
-      if (f + 1 >= F) continue;
-      link(free(f, cx, st.y + 20), free(f + 1, cx, st.y - 22), cx, st.y + 2);
-      link(free(f + 1, cx, st.y + st.h - 20), free(f, cx, st.y + st.h + 22), cx, st.y + st.h - 2);
+      if (st.to >= F) continue;
+      // 계단 축을 따라 a0 → a1 방향으로 가며 처음 나오는 빈칸 (난간 너머 칸을 고르지 않게)
+      const g = geo(st);
+      const along = (k, a0, a1) => {
+        const sg = a1 > a0 ? 1 : -1;
+        for (let a = a0; sg * (a1 - a) >= 0; a += sg * 6) {
+          const p = g.pt(a, g.cm), i = k * n + clamp(Math.floor(p.x / NC), 0, cols - 1) + clamp(Math.floor(p.y / NC), 0, rows - 1) * cols;
+          if (!blk[i]) return i;
+        }
+        return -1;
+      };
+      const T1 = g.pt(g.L - 2, g.cm), T2 = g.pt(2, g.cm);
+      link(along(st.fl, g.L - 14, g.L - 70), along(st.to, g.L + 18, g.L + 70), T1.x, T1.y);
+      link(along(st.to, 14, 70), along(st.fl, -18, -70), T2.x, T2.y);
     }
     I.nav = { cols, rows, n, F, blk, fwd, rev, hasRev, dist: new Uint16Array(F * n).fill(FAR), q: new Int32Array(F * n), tick: -1 };
   }
@@ -1047,7 +1155,7 @@ EFD.World = (function () {
     return { x: tx, y: ty, direct: false };
   }
 
-  return { generate, pushOut, blocked, hitAt, rectsNear, buildingAt, stairs, destroyRect, clearArea, updateFlow, steer, index };
+  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, stairs, destroyRect, clearArea, updateFlow, steer, index };
 })();
 
 if (typeof module !== "undefined") module.exports = EFD;

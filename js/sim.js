@@ -455,13 +455,14 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     e.flash = Math.max(0, e.flash - DT);
     const p = nearestPlayer(s, e.x, e.y, e.fl, false);
     const same = p && (p.fl || 0) === (e.fl || 0);
-    let mvx = 0, mvy = 0;
+    let mvx = 0, mvy = 0, wx = 0, wy = 0, near = false;
     if (p) {
       const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
       const ux = dx / d, uy = dy / d;
+      near = same && d < e.r + p.r + 40;
       // 길찾기: 벽에 막혀 있으면 문 쪽으로 돌아가는 방향(wx, wy)
       const path = EFD.World.steer(s, e, p);
-      let wx = ux, wy = uy;
+      wx = ux; wy = uy;
       if (!path.direct) { const tx = path.x - e.x, ty = path.y - e.y, tl = Math.hypot(tx, ty) || 1; wx = tx / tl; wy = ty / tl; }
       switch (e.type) {
         case "bomber":
@@ -523,13 +524,39 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     e.x += (mvx + e.kx) * DT;
     e.y += (mvy + e.ky) * DT;
     pushOutObstacles(s, e);
-    EFD.World.stairs(s, e);
+    if (EFD.World.stairs(s, e)) { e.stuck = 0; e.sx = e.x; e.sy = e.y; }
+    unstick(s, e, mvx, mvy, wx, wy, near);
 
     // 접촉 피해 (폭탄 좀비는 폭발로만 피해, 같은 층만)
     if (p && (p.fl || 0) === (e.fl || 0) && e.type !== "bomber") {
       const m = e.r + p.r - 2;
       if ((p.x - e.x) ** 2 + (p.y - e.y) ** 2 < m * m) hurtPlayer(s, p, cfg.dmg, e.x, e.y);
     }
+  }
+
+  /**
+   * 끼임 방지: 0.5초마다 얼마나 움직였는지 확인.
+   * 가려는데 거의 못 움직였으면 (1) 앞을 막은 가구를 때려 부수고 (2) 옆으로 비켜섬.
+   */
+  function unstick(s, e, mvx, mvy, wx, wy, near) {
+    e.stT = (e.stT || 0) + DT;
+    if (e.stT < 0.5) return;
+    e.stT = 0;
+    const want = Math.hypot(mvx, mvy) * 0.5;
+    const moved = e.sx === undefined ? want : Math.hypot(e.x - e.sx, e.y - e.sy);
+    e.sx = e.x; e.sy = e.y;
+    if (near || want < 8 || moved > want * 0.3) { e.stuck = 0; return; }
+    e.stuck = (e.stuck || 0) + 1;
+    if (e.stuck < 2) return;
+    // (1) 앞쪽 가구 부수기 (덩치가 클수록 세게)
+    const cfg = C.ENEMIES[e.type];
+    let hit = null;
+    EFD.World.rectsNear(s, e.x + wx * (e.r + 10), e.y + wy * (e.r + 10), e.r + 12, e.fl || 0, (q) => { if (!hit && q.hp && !q.dead) hit = q; });
+    if (hit) damageObject(s, hit, e.r >= 25 ? 8 : 3, null);
+    // (2) 옆으로 비켜서기: 번갈아 왼쪽/오른쪽, 오래 끼일수록 세게
+    const side = (e.id + e.stuck) % 2 ? 1 : -1, k = Math.min(260, 70 + e.stuck * 30) * (1 - cfg.kbRes * 0.7);
+    e.kx += -wy * side * k - wx * k * 0.3;
+    e.ky += wx * side * k - wy * k * 0.3;
   }
 
   function separateEnemies(s) {

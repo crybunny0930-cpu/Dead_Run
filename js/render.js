@@ -236,7 +236,7 @@ EFD.Render = (function () {
 
     // 2층 이상에 있으면: 바깥을 어둡게 하고 내 건물의 그 층만 그림
     if (curFl > 0 && me) {
-      const b = state.buildings.find((q) => (q.floors || 1) > curFl && me.x > q.x && me.x < q.x + q.w && me.y > q.y && me.y < q.y + q.h);
+      const b = state.buildings.find((q) => EFD.World.hasFloor(q, curFl) && me.x > q.x && me.x < q.x + q.w && me.y > q.y && me.y < q.y + q.h);
       ctx.fillStyle = "rgba(10,6,3,0.62)";
       ctx.fillRect(cam.x - vw, cam.y - vh, vw * 2, vh * 2);
       if (b) {
@@ -247,11 +247,17 @@ EFD.Render = (function () {
         ctx.beginPath(); ctx.rect(b.x - 1, b.y - 1, b.w + 2, b.h + 2); ctx.clip();
         drawLayer(state, curFl, rIn, inView, dt);
         drawParticles(dt);
+        // 지하는 어두움: 내 주변만 손전등처럼 밝음
+        if (curFl === EFD.World.BASE) {
+          const g = ctx.createRadialGradient(me.x, me.y, 50, me.x, me.y, 340);
+          g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.82)");
+          ctx.fillStyle = g; ctx.fillRect(b.x, b.y, b.w, b.h);
+        }
         ctx.restore();
         // 층 표시
         ctx.font = "900 15px sans-serif"; ctx.textAlign = "center";
         ctx.fillStyle = "rgba(255,240,210,0.55)";
-        ctx.fillText(`${curFl + 1}층`, b.x + b.w / 2, b.y - 10);
+        ctx.fillText(EFD.World.floorName(b, curFl), b.x + b.w / 2, b.y - 10);
       } else drawParticles(dt);
     }
     drawTexts(dt);
@@ -307,6 +313,7 @@ EFD.Render = (function () {
   const hashR = (seed) => { let x = seed | 0 || 1; return () => ((x = (x * 16807) % 2147483647) / 2147483647); };
 
   function floorStyle(b, fl) {
+    if (fl === EFD.World.BASE) return { c: "#5a544b", k: "tile" }; // 지하: 시멘트 바닥
     if (b.kind === "house") return HOUSE_FLOOR[((b.pal ? b.pal.floor : 0) + (fl || 0) * 2) % HOUSE_FLOOR.length];
     if (b.kind === "shop") return { c: SHOP_FLOOR[(b.pal ? b.pal.floor : b.id) % SHOP_FLOOR.length], k: "tile" };
     return { c: FLOOR[b.kind] || "#999", k: "tile" };
@@ -579,27 +586,32 @@ EFD.Render = (function () {
     ctx.globalAlpha = 0.25; ctx.strokeRect(d.x + 14, d.y + 14, d.w - 28, d.h - 28); ctx.globalAlpha = 1;
   }
 
-  // 계단: 아래층에서는 올라가는 계단(▲), 위층에서는 내려가는 구멍(▼)
+  // 계단: 층을 바꾸는 쪽 끝으로 갈수록 밝아지면(올라감) ▲, 어두워지면(내려감) ▼
   function drawStairs(state, fl, rIn) {
+    const Wd = EFD.World;
     for (const st of state.stairs || []) {
-      const up = st.fl === fl, down = st.fl + 1 === fl;
-      if ((!up && !down) || !rIn(st.x, st.y, st.w, st.h)) continue;
-      const n = 8, sh = st.h / n;
+      const isA = st.fl === fl, isB = st.to === fl;
+      if ((!isA && !isB) || !rIn(st.x, st.y, st.w, st.h)) continue;
+      const other = isA ? st.to : st.fl, upward = Wd.floorHeight(other) > Wd.floorHeight(fl);
+      const g = Wd.geo(st), n = 8, sl = g.L / n;
       for (let i = 0; i < n; i++) {
-        // up: 북쪽(위)일수록 밝음 = 높음 / down: 남쪽(아래)일수록 어두움 = 깊음
-        const k = up ? 1 - i / n : i / n;
-        const v = up ? Math.round(120 + 90 * k) : Math.round(110 - 85 * k);
+        // k: 층이 바뀌는 끝에 가까울수록 1
+        const k = isA ? (i + 0.5) / n : 1 - (i + 0.5) / n;
+        const v = upward ? Math.round(110 + 100 * k) : Math.round(120 - 95 * k);
+        const r = g.box(i * sl, (i + 1) * sl, g.c0, g.c1);
         ctx.fillStyle = `rgb(${v},${Math.round(v * 0.86)},${Math.round(v * 0.7)})`;
-        ctx.fillRect(st.x, st.y + i * sh, st.w, sh);
-        ctx.fillStyle = "rgba(0,0,0,0.3)";
-        ctx.fillRect(st.x, st.y + i * sh + sh - 2, st.w, 2);
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        const e = g.box((i + 1) * sl - 2, (i + 1) * sl, g.c0, g.c1);
+        ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fillRect(e.x, e.y, e.w, e.h);
       }
+      const b = state.buildings[st.b - 1];
+      const c = g.pt(g.L / 2, g.cm);
       ctx.font = "900 18px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       const a = 0.65 + Math.sin(t * 4) * 0.25;
-      ctx.fillStyle = `rgba(255,235,170,${a})`;
-      ctx.fillText(up ? "▲" : "▼", st.x + st.w / 2, st.y + st.h / 2 - 8);
+      ctx.fillStyle = upward ? `rgba(255,235,170,${a})` : `rgba(170,215,255,${a})`;
+      ctx.fillText(upward ? "▲" : "▼", c.x, c.y - 8);
       ctx.font = "800 11px sans-serif";
-      ctx.fillText(up ? `${st.fl + 2}층` : `${st.fl + 1}층`, st.x + st.w / 2, st.y + st.h / 2 + 12);
+      ctx.fillText(Wd.floorName(b, other), c.x, c.y + 12);
       ctx.textBaseline = "alphabetic";
     }
   }
