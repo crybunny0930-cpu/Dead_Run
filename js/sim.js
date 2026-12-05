@@ -58,6 +58,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       bullets: [],
       ebullets: [],
       gems: [],
+      items: [],              // 바닥에 떨어진 아이템 { id, it:{k,n,dur,mag}, x, y, fl }
+      nades: [],              // 날아가는 수류탄·화염병
+      fires: [],              // 화염병 불길
       obstacles: [],          // 바위·폐차 (원형) — 나머지 맵 데이터는 world.js가 채움
       escape: null,
       boss: null,             // 보스 id
@@ -66,6 +69,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       events: [],
     };
     EFD.World.generate(s, rnd);
+    spawnLoot(s);
     const list = opts.players && opts.players.length ? opts.players : [{ id: "p1", name: "생존자" }];
     list.forEach((pl, i) => {
       const ang = (i / list.length) * TAU;
@@ -76,21 +80,42 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     return s;
   }
 
+  /** 건물마다(층마다) 주울 수 있는 아이템을 흩어 놓음 */
+  function spawnLoot(s) {
+    const W = EFD.World;
+    for (const b of s.buildings) {
+      const table = C.LOOT[b.loot] || C.LOOT.other;
+      const fls = [];
+      for (let f = 0; f < (b.floors || 1); f++) fls.push(f);
+      if (b.basement !== undefined) fls.push(b.basement);
+      const F = W.frameOf(s, b);
+      for (const fl of fls) {
+        const n = Math.min(7, Math.floor((b.w * b.h) / 45000 + 0.6 + rnd(s) * 1.4));
+        for (let i = 0; i < n; i++) {
+          for (let tries = 0; tries < 12; tries++) {
+            const w = W.toW(F, b.x + 30 + rnd(s) * (b.w - 60), b.y + 30 + rnd(s) * (b.h - 60));
+            if (W.blocked(s, w.x, w.y, 14, fl) || !W.inside(s, b, w.x, w.y, -20)) continue;
+            s.items.push({ id: s.nextId++, it: rollLoot(s, table), x: w.x, y: w.y, fl });
+            break;
+          }
+        }
+      }
+    }
+  }
+
   function makePlayer(s, info, x, y) {
-    const P = C.PLAYER, W = C.WEAPON, m = info.meta || {};
+    const P = C.PLAYER, m = info.meta || {};
+    // st: 레벨업 강화 (무기 능력치에 곱하거나 더함)
     const st = {
-      dmg: W.dmg * (1 + 0.08 * (m.m_dmg || 0)),
-      fireRate: W.fireRate,
-      magSize: W.magSize,
-      reloadTime: W.reloadTime * Math.pow(0.93, m.m_reload || 0),
-      bulletSpeed: W.bulletSpeed,
-      range: W.range,
-      multishot: W.multishot,
-      spread: W.spread,
-      pierce: W.pierce,
-      crit: W.crit,
-      knockback: W.knockback,
-      explosive: W.explosive,
+      dmgMul: 1 + 0.08 * (m.m_dmg || 0),
+      rateMul: 1,
+      magUp: 0,
+      reloadMul: Math.pow(0.93, m.m_reload || 0),
+      velMul: 1, rangeMul: 1,
+      multi: 0, pierce: 0,
+      crit: C.WEAPON.crit,
+      kbMul: 1,
+      explosive: 0,
       moveSpeed: P.moveSpeed * (1 + 0.05 * (m.m_speed || 0)),
       dashCd: P.dashCd,
       magnet: P.magnet * (1 + 0.2 * (m.m_magnet || 0)),
@@ -103,7 +128,11 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       hp: maxHp, maxHp, alive: true,
       iframe: 0, hurt: 0,
       dashT: 0, dashCd: 0, ddx: 0, ddy: 0,
-      ammo: st.magSize, reloadT: 0, fireCd: 0,
+      reloadT: 0, reloadMax: 0, fireCd: 0, swingT: 0, useT: 0,
+      inv: new Array(2 + C.INV_SIZE).fill(null), // 0·1 = 하단 바, 나머지 = 가방
+      sel: 0,                                    // 지금 손에 든 하단 바 칸
+      hunger: 100, thirst: 100, starveT: 0,
+      prevFire: false, dryT: 0,
       xp: 0, level: 1, xpNext: C.XP_BASE,
       pendingLevels: 0, choices: null,
       ups: {}, st,
@@ -111,8 +140,89 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       kills: 0, shots: 0, hits: 0,
       in: { mx: 0, my: 0, a: 0, fire: false },
     };
+    // 시작 장비: 무작위 원거리 무기(탄창 가득) + 그 탄약
+    const gk = C.START_GUNS[Math.floor(rnd(s) * C.START_GUNS.length)], g = C.ITEMS[gk];
+    const gun = newItem(gk);
+    gun.mag = g.mag;
+    p.inv[0] = gun;
+    const extra = Math.max(8, Math.round(g.mag * (g.mag <= 1 ? 16 : g.mag <= 6 ? 4.5 : 3.5)));
+    addItem(p, newItem(g.ammo, Math.min(extra, C.ITEMS[g.ammo].max)));
     if (m.m_start) gainLevel(s, p);
     return p;
+  }
+
+  // ── 아이템 · 가방 ───────────────────────────────────────
+  const IT = C.ITEMS;
+  function newItem(k, n) {
+    const d = IT[k], it = { k };
+    if (d.dur) it.dur = d.dur;
+    if (d.t === "gun") it.mag = 0;
+    if (d.max) it.n = Math.max(1, Math.min(d.max, n || 1));
+    return it;
+  }
+  const isHand = (d) => d.t === "gun" || d.t === "melee" || d.t === "throw";
+  /** 가방에 넣기. 겹칠 수 있으면 먼저 겹치고, 남은 개수를 돌려줌 (0 = 다 들어감) */
+  function addItem(p, it) {
+    const d = IT[it.k];
+    if (d.max) {
+      for (const o of p.inv) {
+        if (!o || o.k !== it.k || o.n >= d.max) continue;
+        const mv = Math.min(d.max - o.n, it.n);
+        o.n += mv; it.n -= mv;
+        if (it.n <= 0) return 0;
+      }
+    }
+    // 무기는 빈 하단 바 칸에 먼저, 나머지는 가방에 먼저
+    const order = [];
+    if (isHand(d)) order.push(0, 1);
+    for (let i = 2; i < p.inv.length; i++) order.push(i);
+    if (!isHand(d)) order.push(0, 1);
+    for (const i of order) if (!p.inv[i]) { p.inv[i] = it; return 0; }
+    return d.max ? it.n : 1;
+  }
+  function countAmmo(p, k) { let n = 0; for (const o of p.inv) if (o && o.k === k) n += o.n; return n; }
+  function takeAmmo(p, k, want) {
+    let got = 0;
+    for (let i = p.inv.length - 1; i >= 0 && got < want; i--) {
+      const o = p.inv[i];
+      if (!o || o.k !== k) continue;
+      const mv = Math.min(o.n, want - got);
+      o.n -= mv; got += mv;
+      if (o.n <= 0) p.inv[i] = null;
+    }
+    return got;
+  }
+  /** 바닥에 아이템 떨어뜨리기 */
+  function dropItem(s, it, x, y, fl) {
+    const a = rnd(s) * TAU, d = rnd(s) * 14;
+    s.items.push({ id: s.nextId++, it, x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, fl: fl || 0 });
+  }
+  function rollLoot(s, table) {
+    const k = pickWeighted(s, table), d = IT[k];
+    const it = newItem(k, d.t === "ammo" ? d.pack[0] + Math.floor(rnd(s) * (d.pack[1] - d.pack[0] + 1)) : 1);
+    if (it.dur) it.dur = Math.max(1, Math.round(d.dur * (0.35 + rnd(s) * 0.65))); // 주운 무기는 조금 닳아 있음
+    if (d.t === "gun") it.mag = Math.floor(rnd(s) * (d.mag + 1));
+    return it;
+  }
+  /** 무기 실제 능력치 (레벨업 강화 반영) */
+  function gunStats(p, d) {
+    const m = p.st;
+    return {
+      dmg: d.dmg * m.dmgMul, rate: d.rate * m.rateMul, mag: Math.max(1, Math.round(d.mag * (1 + 0.35 * m.magUp))),
+      reload: d.reload * m.reloadMul, speed: d.speed * m.velMul, range: d.range * m.rangeMul,
+      spread: d.spread + 0.04 * m.multi, pellets: d.pellets + m.multi, pierce: (d.pierce || 0) + m.pierce,
+      crit: m.crit, kb: d.kb * m.kbMul, exp: m.explosive,
+    };
+  }
+  const FIST = { k: "fist" };
+  /** 손에 든 것. 빈 칸이면 맨주먹 (탄이 없어도 싸울 수 있게) */
+  function held(p) { const it = p.inv[p.sel]; return it ? { it, d: IT[it.k] } : { it: FIST, d: IT.fist }; }
+  /** 무기가 다 닳으면 부서짐 */
+  function wear(s, p, slot) {
+    const it = p.inv[slot];
+    if (!it || it.dur === undefined) return;
+    it.dur--;
+    if (it.dur <= 0) { p.inv[slot] = null; ev(s, { t: "wbreak", pid: p.id, k: it.k, x: p.x, y: p.y }); }
   }
 
   // ── 레벨업 / 업그레이드 ─────────────────────────────────
@@ -150,20 +260,20 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     p.ups[id] = (p.ups[id] || 0) + 1;
     const n = p.ups[id];
     switch (id) {
-      case "dmg": st.dmg *= 1.25; break;
-      case "rate": st.fireRate *= 1.18; break;
-      case "mag": st.magSize += 6; if (p.reloadT <= 0) p.ammo += 6; break;
-      case "reload": st.reloadTime *= 0.8; break;
-      case "multi": st.multishot += 1; break;
+      case "dmg": st.dmgMul *= 1.25; break;
+      case "rate": st.rateMul *= 1.18; break;
+      case "mag": st.magUp += 1; break;
+      case "reload": st.reloadMul *= 0.8; break;
+      case "multi": st.multi += 1; break;
       case "pierce": st.pierce += 1; break;
-      case "velocity": st.bulletSpeed *= 1.2; st.range *= 1.15; break;
+      case "velocity": st.velMul *= 1.2; st.rangeMul *= 1.15; break;
       case "speed": st.moveSpeed *= 1.1; break;
       case "hp": p.maxHp += 1; p.hp = p.maxHp; break;
       case "dash": st.dashCd *= 0.8; break;
       case "magnet": st.magnet *= 1.5; break;
       case "crit": st.crit += 0.1; break;
       case "explosive": st.explosive = 40 + 22 * (n - 1); break;
-      case "knock": st.knockback *= 1.6; break;
+      case "knock": st.kbMul *= 1.6; break;
       case "regen": st.regen = [40, 28, 18][Math.min(n, 3) - 1]; break;
       case "heal": p.hp = Math.min(p.maxHp, p.hp + 1); break;
     }
@@ -235,6 +345,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       updatePlayer(s, p, p.in);
       // 대시·장전 같은 "한 번 누르기" 입력은 한 번만 쓰고 지움
       p.in = { mx: p.in.mx, my: p.in.my, a: p.in.a, fire: p.in.fire };
+      p.prevFire = !!p.in.fire;
     }
 
     updateDirector(s);
@@ -246,12 +357,16 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     updateBullets(s);
     updateEnemyBullets(s);
     updateGems(s);
+    updateNades(s);
     updateEscape(s);
 
     s.enemies = s.enemies.filter((e) => !e.dead);
     s.bullets = s.bullets.filter((b) => !b.dead);
     s.ebullets = s.ebullets.filter((b) => !b.dead);
     s.gems = s.gems.filter((g) => !g.dead);
+    s.items = s.items.filter((g) => !g.dead);
+    s.nades = s.nades.filter((g) => !g.dead);
+    s.fires = s.fires.filter((g) => g.t > 0);
 
     if (s.phase !== "won" && livingPlayers(s).length === 0) {
       s.phase = "lost";
@@ -305,52 +420,232 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     pushOutObstacles(s, p);
     if (EFD.World.stairs(s, p)) ev(s, { t: "floor", pid: p.id, fl: p.fl, x: p.x, y: p.y });
 
-    // 재장전
-    // 문 열기/닫기 (E키)
-    if (inp.use) {
+    updateStatus(s, p);
+    // 가방 조작 (하단 바 고르기 · 칸 바꾸기 · 쓰기 · 버리기)
+    if (Array.isArray(inp.act)) for (const a of inp.act.slice(0, 8)) invAction(s, p, a);
+    // E키: 가까운 아이템 줍기, 없으면 문 열기/닫기
+    if (inp.use && !pickUp(s, p)) {
       const q = EFD.World.doorNear(s, p), r = q && EFD.World.useDoor(s, p);
       if (r) { const c = EFD.World.center(s, q); ev(s, { t: "door", pid: p.id, id: q.id, r, x: c.x, y: c.y, fl: 0 }); }
     }
-    if (p.reloadT > 0) {
-      p.reloadT -= DT;
-      if (p.reloadT <= 0) { p.reloadT = 0; p.ammo = st.magSize; ev(s, { t: "reloaded", pid: p.id }); }
-    } else if (inp.reload && p.ammo < st.magSize) {
-      startReload(s, p);
-    }
 
-    // 사격
-    if (inp.fire && p.reloadT <= 0 && p.dashT <= 0) {
-      if (p.ammo <= 0) startReload(s, p);
-      else if (p.fireCd <= 0) {
-        fire(s, p);
-        p.ammo--;
-        p.fireCd = 1 / st.fireRate;
-        if (p.ammo <= 0) startReload(s, p);
+    const h = held(p);
+    p.swingT = Math.max(0, p.swingT - DT);
+    p.useT = Math.max(0, p.useT - DT);
+    p.dryT = Math.max(0, p.dryT - DT);
+    // 재장전 (총을 바꾸면 취소)
+    if (p.reloadT > 0) {
+      if (!h || h.d.t !== "gun" || p.reloadSlot !== p.sel) p.reloadT = 0;
+      else {
+        p.reloadT -= DT;
+        if (p.reloadT <= 0) {
+          p.reloadT = 0;
+          const g = gunStats(p, h.d);
+          h.it.mag += takeAmmo(p, h.d.ammo, g.mag - h.it.mag);
+          ev(s, { t: "reloaded", pid: p.id });
+        }
       }
+    } else if (inp.reload && h && h.d.t === "gun") startReload(s, p);
+
+    // 사용 (사격·휘두르기·던지기·먹기)
+    const press = inp.fire && !p.prevFire;
+    if (inp.fire && h && p.reloadT <= 0 && p.dashT <= 0) {
+      const d = h.d;
+      if (d.t === "gun") {
+        const g = gunStats(p, d);
+        if (h.it.mag <= 0) {
+          if (!startReload(s, p) && press && p.dryT <= 0) { p.dryT = 0.4; ev(s, { t: "dry", pid: p.id }); }
+        } else if (p.fireCd <= 0) {
+          fire(s, p, g, d);
+          h.it.mag--;
+          p.fireCd = 1 / g.rate;
+          wear(s, p, p.sel);
+          if (p.inv[p.sel] && h.it.mag <= 0) startReload(s, p);
+        }
+      } else if (d.t === "melee") {
+        if (p.fireCd <= 0) { swing(s, p, d); p.fireCd = 1 / (d.rate * p.st.rateMul); }
+      } else if (d.t === "throw") {
+        if (press && p.fireCd <= 0) { throwNade(s, p, h.it.k, d); p.fireCd = 0.6; }
+      } else if ((d.t === "food" || d.t === "med") && press && p.useT <= 0) consume(s, p, p.sel);
     }
+  }
+
+  /** 배고픔·목마름: 시간이 지나면 줄고, 0이면 체력이 깎임 */
+  function updateStatus(s, p) {
+    const S = C.STATUS;
+    p.hunger = Math.max(0, p.hunger - (100 / S.hungerTime) * DT);
+    p.thirst = Math.max(0, p.thirst - (100 / S.thirstTime) * DT);
+    if (p.hunger <= 0 || p.thirst <= 0) {
+      p.starveT += DT;
+      if (p.starveT >= S.starveHurt) {
+        p.starveT = 0;
+        p.hp -= 1;
+        ev(s, { t: "phurt", pid: p.id, x: p.x, y: p.y, fl: p.fl || 0, dmg: 1, starve: true });
+        if (p.hp <= 0) { p.hp = 0; p.alive = false; ev(s, { t: "pdie", pid: p.id, x: p.x, y: p.y }); }
+      }
+    } else p.starveT = 0;
+  }
+
+  function consume(s, p, slot) {
+    const it = p.inv[slot];
+    if (!it) return;
+    const d = IT[it.k];
+    if (d.t !== "food" && d.t !== "med") return;
+    if (d.t === "med" && p.hp >= p.maxHp) { ev(s, { t: "full", pid: p.id }); return; }
+    if (d.food) p.hunger = Math.min(100, Math.max(0, p.hunger + d.food));
+    if (d.water) p.thirst = Math.min(100, Math.max(0, p.thirst + d.water));
+    if (d.hp) p.hp = Math.min(p.maxHp, p.hp + d.hp);
+    it.n--;
+    if (it.n <= 0) p.inv[slot] = null;
+    p.useT = 0.5;
+    ev(s, { t: "consume", pid: p.id, k: it.k, x: p.x, y: p.y });
+  }
+
+  function invAction(s, p, a) {
+    if (!a || typeof a !== "object") return;
+    const N = p.inv.length, ok = (i) => Number.isInteger(i) && i >= 0 && i < N;
+    if (a.op === "cycle") a = { op: "sel", i: 1 - p.sel };
+    if (a.op === "sel" && (a.i === 0 || a.i === 1)) { if (p.sel !== a.i) { p.sel = a.i; p.reloadT = 0; ev(s, { t: "equip", pid: p.id }); } }
+    else if (a.op === "swap" && ok(a.a) && ok(a.b) && a.a !== a.b) {
+      const A = p.inv[a.a], B = p.inv[a.b];
+      // 같은 종류면 겹치기
+      if (A && B && A.k === B.k && IT[A.k].max) {
+        const mv = Math.min(IT[A.k].max - B.n, A.n);
+        B.n += mv; A.n -= mv;
+        if (A.n <= 0) p.inv[a.a] = null;
+      } else { p.inv[a.a] = B; p.inv[a.b] = A; }
+      if (a.a === p.sel || a.b === p.sel) p.reloadT = 0;
+      ev(s, { t: "invmove", pid: p.id });
+    } else if (a.op === "use" && ok(a.i)) consume(s, p, a.i);
+    else if (a.op === "drop" && ok(a.i) && p.inv[a.i]) {
+      dropItem(s, p.inv[a.i], p.x, p.y, p.fl);
+      p.inv[a.i] = null;
+      if (a.i === p.sel) p.reloadT = 0;
+      ev(s, { t: "drop", pid: p.id });
+    }
+  }
+
+  /** 손 닿는 곳의 아이템 하나 줍기 (가장 가까운 것) */
+  function pickUp(s, p) {
+    let best = null, bd = (p.r + 38) ** 2;
+    for (const g of s.items) {
+      if (g.dead || (g.fl || 0) !== (p.fl || 0)) continue;
+      const d = (g.x - p.x) ** 2 + (g.y - p.y) ** 2;
+      if (d < bd) { bd = d; best = g; }
+    }
+    if (!best) return false;
+    const left = addItem(p, best.it);
+    if (left > 0 && (!IT[best.it.k].max || left === best.it.n)) { ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y }); return true; }
+    if (left > 0) best.it.n = left; else best.dead = true;
+    ev(s, { t: "loot", pid: p.id, k: best.it.k, x: best.x, y: best.y, fl: best.fl });
+    return true;
   }
 
   function startReload(s, p) {
-    if (p.reloadT > 0) return;
-    p.reloadT = p.st.reloadTime;
+    const h = held(p);
+    if (p.reloadT > 0 || !h || h.d.t !== "gun") return false;
+    const g = gunStats(p, h.d);
+    if (h.it.mag >= g.mag) return false;
+    if (countAmmo(p, h.d.ammo) <= 0) return false;
+    p.reloadT = p.reloadMax = g.reload;
+    p.reloadSlot = p.sel;
     ev(s, { t: "reload", pid: p.id });
+    return true;
   }
 
-  function fire(s, p) {
-    const st = p.st, n = st.multishot;
-    const arc = 0.13 * (n - 1);
+  function fire(s, p, g, d) {
+    const n = g.pellets;
+    const arc = d.pellets > 1 ? 0.32 + 0.05 * (n - d.pellets) : 0.13 * (n - 1);
     const mx = p.x + Math.cos(p.a) * (p.r + 6), my = p.y + Math.sin(p.a) * (p.r + 6);
     for (let i = 0; i < n; i++) {
-      const a = p.a + (n > 1 ? -arc / 2 + (arc * i) / (n - 1) : 0) + (rnd(s) - 0.5) * 2 * st.spread;
+      const a = p.a + (n > 1 ? -arc / 2 + (arc * i) / (n - 1) : 0) + (rnd(s) - 0.5) * 2 * g.spread;
+      const sp = g.speed * (d.pellets > 1 ? 0.85 + rnd(s) * 0.3 : 1);
       s.bullets.push({
-        id: s.nextId++, owner: p.id, fl: p.fl || 0,
-        x: mx, y: my, vx: Math.cos(a) * st.bulletSpeed, vy: Math.sin(a) * st.bulletSpeed,
-        dmg: st.dmg, crit: rnd(s) < st.crit, pierce: st.pierce,
-        life: st.range / st.bulletSpeed, exp: st.explosive, kb: st.knockback, hit: [],
+        id: s.nextId++, owner: p.id, fl: p.fl || 0, k: d === IT.bow ? "arrow" : "bullet",
+        x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        dmg: g.dmg, crit: rnd(s) < g.crit, pierce: g.pierce,
+        life: g.range / g.speed, exp: g.exp, kb: g.kb, hit: [],
       });
     }
     p.shots++;
-    ev(s, { t: "shot", pid: p.id, x: mx, y: my, a: p.a });
+    ev(s, { t: "shot", pid: p.id, x: mx, y: my, a: p.a, k: p.inv[p.sel].k });
+  }
+
+  /** 근접 무기 휘두르기: 앞쪽 부채꼴 안의 좀비·가구를 침 */
+  function swing(s, p, d) {
+    const reach = d.reach, half = d.arc / 2, dmg = d.dmg * p.st.dmgMul;
+    let hitAny = false;
+    const fl = p.fl || 0, hits = [];
+    forNear(p.x, p.y, reach + 50, (e) => {
+      if (e.dead || (e.fl || 0) !== fl) return;
+      const dx = e.x - p.x, dy = e.y - p.y, dist = Math.hypot(dx, dy);
+      if (dist > reach + e.r) return;
+      let da = Math.atan2(dy, dx) - p.a;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > half + Math.atan2(e.r, Math.max(dist, 1))) return;
+      hits.push(e);
+    });
+    for (const e of hits) {
+      const dx = e.x - p.x, dy = e.y - p.y, dl = Math.hypot(dx, dy) || 1;
+      damageEnemy(s, e, dmg, dx / dl, dy / dl, d.kb * p.st.kbMul, p.id, rnd(s) < p.st.crit);
+      hitAny = true;
+    }
+    // 앞의 가구·문도 부숨 (파밍용)
+    const fx = p.x + Math.cos(p.a) * (reach * 0.7), fy = p.y + Math.sin(p.a) * (reach * 0.7);
+    let obj = null;
+    EFD.World.rectsNear(s, fx, fy, reach * 0.4, fl, (q) => { if (!obj && q.hp && !q.dead) obj = q; });
+    if (obj) { damageObject(s, obj, dmg, p.id); hitAny = true; }
+    p.swingT = 0.22;
+    p.shots++;
+    if (hits.length) p.hits++;
+    ev(s, { t: "swing", pid: p.id, x: p.x, y: p.y, a: p.a, reach, arc: d.arc, hit: hitAny, k: p.inv[p.sel] ? p.inv[p.sel].k : "fist", fl });
+    if (hitAny) wear(s, p, p.sel);
+  }
+
+  /** 수류탄·화염병 던지기 (하나씩 소모) */
+  function throwNade(s, p, k, d) {
+    const it = p.inv[p.sel];
+    const dist = d.throwDist, T = 0.55;
+    s.nades.push({ id: s.nextId++, k, owner: p.id, fl: p.fl || 0, x: p.x + Math.cos(p.a) * (p.r + 4), y: p.y + Math.sin(p.a) * (p.r + 4),
+      vx: Math.cos(p.a) * dist / T, vy: Math.sin(p.a) * dist / T, fly: T, fuse: d.fuse, dead: false });
+    it.n--;
+    if (it.n <= 0) p.inv[p.sel] = null;
+    ev(s, { t: "throw", pid: p.id, x: p.x, y: p.y, k });
+  }
+  function updateNades(s) {
+    for (const n of s.nades) {
+      if (n.dead) continue;
+      const d = IT[n.k];
+      if (n.fly > 0) {
+        n.fly -= DT;
+        const nx = n.x + n.vx * DT, ny = n.y + n.vy * DT;
+        if (hitsObstacle(s, nx, ny, 5, n.fl)) { n.vx *= -0.3; n.vy *= -0.3; n.fly = Math.min(n.fly, 0.1); }
+        else { n.x = nx; n.y = ny; }
+        n.vx *= 0.985; n.vy *= 0.985;
+        if (n.fly > 0) continue;
+      }
+      n.fuse -= DT;
+      if (n.fuse > 0) continue;
+      n.dead = true;
+      if (n.k === "molotov") {
+        explode(s, n.x, n.y, d.blast * 0.6, 0, d.dmg * 0.5, n.owner, n.fl);
+        s.fires.push({ id: s.nextId++, x: n.x, y: n.y, r: d.blast, t: 5, tick: 0, fl: n.fl, owner: n.owner });
+        ev(s, { t: "fire", x: n.x, y: n.y, r: d.blast, fl: n.fl });
+      } else explode(s, n.x, n.y, d.blast, 1, d.dmg, n.owner, n.fl);
+    }
+    // 불길: 0.4초마다 안에 있는 좀비(와 나)에게 피해
+    for (const f of s.fires) {
+      f.t -= DT; f.tick -= DT;
+      if (f.tick > 0) continue;
+      f.tick = 0.4;
+      forNear(f.x, f.y, f.r + 40, (e) => {
+        if (!e.dead && (e.fl || 0) === f.fl && Math.hypot(e.x - f.x, e.y - f.y) < f.r + e.r * 0.5) damageEnemy(s, e, IT.molotov.dmg * 0.25, 0, 0, 0, f.owner, false);
+      });
+      for (const id in s.players) {
+        const p = s.players[id];
+        if (p.alive && (p.fl || 0) === f.fl && Math.hypot(p.x - f.x, p.y - f.y) < f.r * 0.8) hurtPlayer(s, p, 1, f.x, f.y);
+      }
+    }
   }
 
   function hurtPlayer(s, p, dmg, sx, sy) {
@@ -615,8 +910,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       const g = s.gems.shift();
       s.gems[s.gems.length - 1].v += g.v;
     }
+    if (rnd(s) < (cfg.boss ? 1 : C.ZOMBIE_DROP)) dropItem(s, rollLoot(s, cfg.boss ? C.LOOT.gun : { a9: 3, a12: 2, a76: 1.5, arrow: 1, can: 1, water: 1.5, choco: 1, bandage: 1.5 }), e.x, e.y, e.fl || 0);
     if (e.type === "bomber") {
-      explode(s, e.x, e.y, cfg.blastR, cfg.dmg, cfg.blastDmgEnemy, null, e.fl || 0);
+      explode(s, e.x, e.y, cfg.blastR, cfg.dmg, cfg.blastDmgEnemy, null, e.fl || 0, true); // 폭탄 좀비 폭발은 벽도 무너뜨림
     }
     if (cfg.boss) {
       s.bossKilled = true;
@@ -625,9 +921,13 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     }
   }
 
-  function explode(s, x, y, R, dmgPlayer, dmgEnemy, pid, fl) {
+  function explode(s, x, y, R, dmgPlayer, dmgEnemy, pid, fl, walls) {
     fl = fl || 0;
     ev(s, { t: "explode", x, y, r: R, big: dmgPlayer > 0, fl });
+    if (walls) {
+      const n = EFD.World.breakWalls(s, x, y, R * 0.85, fl);
+      if (n) ev(s, { t: "wallbreak", x, y, r: R, fl });
+    }
     if (dmgPlayer > 0) {
       for (const id in s.players) {
         const p = s.players[id];
@@ -656,7 +956,15 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     EFD.World.destroyRect(s, q);
     const o = C.OBJECTS[q.k] || {};
     ev(s, { t: "smash", id: q.id, k: q.k, x: cx, y: cy, w: q.w, h: q.h, fl, boom: !!o.boom });
-    if (o.loot && rnd(s) < o.loot) s.gems.push({ id: s.nextId++, x: cx, y: cy, v: rnd(s) < 0.3 ? 2 : 1, pull: false, fl });
+    if (o.loot && rnd(s) < o.loot) {
+      // 부서진 가구에서: 절반은 경험치, 절반은 아이템 (냉장고는 음식, 총기 진열장은 총·탄약, 나머지는 그 건물 종류에 맞게)
+      if (rnd(s) < 0.45) s.gems.push({ id: s.nextId++, x: cx, y: cy, v: rnd(s) < 0.3 ? 2 : 1, pull: false, fl });
+      else {
+        const b = q.b && s.buildings.find((x) => x.id === q.b);
+        const table = q.k === "fridge" ? { can: 2, water: 3, soda: 3, bread: 1 } : q.k === "gunrack" ? C.LOOT.gun : C.LOOT[(b && b.loot) || "other"] || C.LOOT.other;
+        dropItem(s, rollLoot(s, table), cx, cy, fl);
+      }
+    }
     if (o.boom) { const B = C.OBJ_BLAST; explode(s, cx, cy, B.r, B.dmgPlayer, B.dmgEnemy, pid, fl); }
   }
 

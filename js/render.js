@@ -12,6 +12,7 @@ EFD.Render = (function () {
   const decals = [];  // 바닥 핏자국
   const texts = [];   // 피해 숫자
   const muzzle = {};  // 총구 화염
+  const swings = [];  // 근접 무기 휘두른 자국
   let flashRed = 0, flashWhite = 0, floorFade = 0;
   let curFl = 0;      // 지금 내가 있는 층 (0 = 1층)
   let curState = null;
@@ -201,6 +202,15 @@ EFD.Render = (function () {
         addShake(2.5 * near);
         break;
       }
+      case "swing":
+        swings.push({ x: e.x, y: e.y, a: e.a, arc: e.arc, reach: e.reach, fl: e.fl || 0, life: 0.18 });
+        if (e.hit && e.pid === localPid) addShake(2);
+        break;
+      case "wallbreak":
+        for (let i = 0; i < 24; i++) chunk(e.x + (Math.random() - 0.5) * e.r, e.y + (Math.random() - 0.5) * e.r, "#6a584a", 80 + Math.random() * 260, 3 + Math.random() * 6);
+        for (let i = 0; i < 10; i++) parts.push({ k: "smoke", x: e.x + (Math.random() - 0.5) * e.r, y: e.y + (Math.random() - 0.5) * e.r, life: 1, max: 1, s: 16 + Math.random() * 18 });
+        addShake(8 * near);
+        break;
       case "bossdie":
         addShake(16);
         flashWhite = 0.6;
@@ -395,7 +405,7 @@ EFD.Render = (function () {
   let grp = null;
   const KINDS = ["blocks", "buildings", "rects", "stairs", "decos", "lots", "canopies"];
   function groups(state) {
-    if (grp && KINDS.every((k) => grp.src[k] === state[k])) return grp.list;
+    if (grp && grp.rv === (state.rv || 0) && KINDS.every((k) => grp.src[k] === state[k])) return grp.list;
     const map = new Map();
     const get = (fr) => {
       if (!map.has(fr)) map.set(fr, { fr, x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9, blocks: [], buildings: [], rects: [], stairs: [], decos: [], lots: [], canopies: [] });
@@ -410,7 +420,7 @@ EFD.Render = (function () {
     const src = {}, byId = new Map();
     for (const k of KINDS) src[k] = state[k];
     for (const q of state.rects) byId.set(q.id, q);
-    grp = { src, list: [...map.values()], byId };
+    grp = { src, list: [...map.values()], byId, rv: state.rv || 0 };
     return grp.list;
   }
   function pushF(F) {
@@ -654,6 +664,8 @@ EFD.Render = (function () {
   // 가까운 문 위에 [E] 안내
   function drawDoorHint(state, me) {
     if (!me || !me.alive) return;
+    // 가까이 아이템이 있으면 E는 줍기가 먼저라 문 안내는 숨김
+    for (const g of state.items) if (!g.dead && (g.fl || 0) === (me.fl || 0) && (g.x - me.x) ** 2 + (g.y - me.y) ** 2 < (me.r + 38) ** 2) return;
     const q = EFD.World.doorNear(state, me);
     if (!q) return;
     const c = EFD.World.center(state, q);
@@ -669,7 +681,7 @@ EFD.Render = (function () {
   function drawLayer(state, fl, rIn, inView, dt) {
     // 바닥에 붙은 것 (깔개·계단): 구역 좌표계로
     eachFrame(state, rIn, (G, rI) => {
-      for (const d of G.decos) if (d.k === "rug" && (d.fl || 0) === fl && rI(d.x, d.y, d.w, d.h)) drawRug(d);
+      for (const d of G.decos) if ((d.k === "rug" || d.k === "rubble") && (d.fl || 0) === fl && rI(d.x, d.y, d.w, d.h)) d.k === "rug" ? drawRug(d) : drawRubble(d);
       drawStairs(state, G.stairs, fl, rI);
     });
     for (const d of decals) {
@@ -694,6 +706,48 @@ EFD.Render = (function () {
       ctx.closePath(); ctx.fill();
     }
 
+    // 바닥에 떨어진 아이템 (빛나는 원 + 아이콘)
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (const g of state.items) {
+      if ((g.fl || 0) !== fl || !inView(g.x, g.y, 20)) continue;
+      const d = C.ITEMS[g.it.k], bob = Math.sin(t * 3 + g.id) * 1.5;
+      const col = d.t === "gun" || d.t === "melee" || d.t === "throw" ? "255,200,110" : d.t === "ammo" ? "255,240,150" : d.t === "med" ? "255,140,140" : "150,220,255";
+      ctx.fillStyle = `rgba(${col},${0.22 + Math.sin(t * 4 + g.id) * 0.08})`;
+      ctx.beginPath(); ctx.arc(g.x, g.y + bob, 15, 0, 6.28); ctx.fill();
+      ctx.strokeStyle = `rgba(${col},0.7)`; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = "16px sans-serif";
+      ctx.fillText(d.icon, g.x, g.y + bob + 1);
+    }
+    ctx.textBaseline = "alphabetic";
+    // 날아가는 수류탄·화염병, 불길
+    for (const f of state.fires) {
+      if ((f.fl || 0) !== fl || !inView(f.x, f.y, f.r)) continue;
+      const a = Math.min(1, f.t);
+      const g = ctx.createRadialGradient(f.x, f.y, 4, f.x, f.y, f.r);
+      g.addColorStop(0, `rgba(255,200,80,${0.55 * a})`); g.addColorStop(0.6, `rgba(255,90,20,${0.35 * a})`); g.addColorStop(1, "rgba(120,20,0,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.28); ctx.fill();
+      if (Math.random() < 0.5 * a) parts.push({ k: "fire", x: f.x + (Math.random() - 0.5) * f.r * 1.4, y: f.y + (Math.random() - 0.5) * f.r * 1.4, vx: 0, vy: -30, life: 0.4, max: 0.4, s: 4 + Math.random() * 6, fl });
+    }
+    for (const n of state.nades) {
+      if ((n.fl || 0) !== fl) continue;
+      const h = n.fly > 0 ? Math.sin(Math.max(0, n.fly) / 0.55 * Math.PI) * 18 : 0;
+      ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.beginPath(); ctx.ellipse(n.x + 3, n.y + 4, 6, 3, 0, 0, 6.28); ctx.fill();
+      ctx.fillStyle = n.k === "molotov" ? "#6aa04a" : "#3e4a2e";
+      ctx.beginPath(); ctx.arc(n.x, n.y - h, 6, 0, 6.28); ctx.fill();
+      if (n.k === "grenade" && n.fly <= 0 && Math.floor(t * 10) % 2) { ctx.fillStyle = "#ff4a3a"; ctx.beginPath(); ctx.arc(n.x, n.y, 2.5, 0, 6.28); ctx.fill(); }
+      if (n.k === "molotov") { ctx.fillStyle = "#ffb03a"; ctx.beginPath(); ctx.arc(n.x + 4, n.y - h - 5, 3, 0, 6.28); ctx.fill(); }
+    }
+    // 근접 무기 휘두른 자국
+    for (let i = swings.length - 1; i >= 0; i--) {
+      const s = swings[i];
+      if (s.fl !== fl) { if (s.fl !== curFl) swings.splice(i, 1); continue; }
+      s.life -= dt;
+      if (s.life <= 0) { swings.splice(i, 1); continue; }
+      const k = s.life / 0.18;
+      ctx.strokeStyle = `rgba(255,245,220,${0.55 * k})`; ctx.lineWidth = 6 * k + 2;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.reach * 0.85, s.a - s.arc / 2, s.a + s.arc / 2); ctx.stroke();
+    }
+
     // 그림자
     ctx.fillStyle = "rgba(40,25,10,0.28)";
     for (const e of state.enemies) if ((e.fl || 0) === fl && inView(e.x, e.y, e.r)) { ctx.beginPath(); ctx.ellipse(e.x + 4, e.y + e.r * 0.6, e.r, e.r * 0.45, 0, 0, 6.28); ctx.fill(); }
@@ -711,6 +765,11 @@ EFD.Render = (function () {
     ctx.lineCap = "round";
     for (const b of state.bullets) {
       if ((b.fl || 0) !== fl || !inView(b.x, b.y, 30)) continue;
+      if (b.k === "arrow") {
+        ctx.strokeStyle = "#c8a070"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(b.x - b.vx * 0.04, b.y - b.vy * 0.04); ctx.lineTo(b.x, b.y); ctx.stroke();
+        continue;
+      }
       ctx.strokeStyle = b.crit ? "#ff7a5a" : "#ffe9a0";
       ctx.lineWidth = b.crit ? 4 : 3;
       ctx.beginPath(); ctx.moveTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -724,6 +783,17 @@ EFD.Render = (function () {
     }
   }
 
+  // 무너진 벽 잔해: 돌·벽돌 조각 (seed로 매번 같은 모양)
+  function drawRubble(d) {
+    const rr = hashR(d.seed * 7 + 3), n = Math.min(26, 6 + Math.round((d.w * d.h) / 120));
+    ctx.fillStyle = "rgba(40,30,22,0.35)";
+    ctx.fillRect(d.x, d.y, d.w, d.h);
+    for (let i = 0; i < n; i++) {
+      const x = d.x + rr() * d.w, y = d.y + rr() * d.h, s = 3 + rr() * 7;
+      ctx.fillStyle = ["#6a584a", "#5a4a3c", "#8a7a68", "#4a3f36"][Math.floor(rr() * 4)];
+      ctx.save(); ctx.translate(x, y); ctx.rotate(rr() * 3); ctx.fillRect(-s / 2, -s / 2, s, s * 0.7); ctx.restore();
+    }
+  }
   const RUG_COL = [["#7a3e3a", "#c9a46a"], ["#3e5a7a", "#d8c9a0"], ["#5a6b3e", "#e0d2a8"], ["#6b4a6b", "#d9b8a0"]];
   function drawRug(d) {
     const c = RUG_COL[d.c % RUG_COL.length];
@@ -1088,6 +1158,10 @@ EFD.Render = (function () {
       }
       drawAwnings(b, col);
       ctx.globalAlpha = 1;
+      // 폭발로 무너진 벽은 지붕 위에서도 보이게 (지붕 가장자리가 뚫리고 잔해)
+      if (b.broke) for (const d of G.decos) if (d.k === "rubble" && d.b === b.id && !(d.fl || 0)) {
+        ctx.globalAlpha = a * 0.85; ctx.fillStyle = "#1a120c"; ctx.fillRect(d.x + 4, d.y + 4, d.w - 8, d.h - 8); ctx.globalAlpha = 1; drawRubble(d);
+      }
       // 지붕이 덮여 있어도 문이 열리고 닫히는 모습은 보이게 (문만 지붕 위에 한 번 더)
       drawDoors([b], () => true, 0, true);
     }
@@ -1463,11 +1537,44 @@ EFD.Render = (function () {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.a);
-    // 총
-    ctx.fillStyle = "#222";
-    ctx.fillRect(p.r * 0.3, -3.5, p.r + 12, 7);
-    ctx.fillStyle = "#3a3a3a";
-    ctx.fillRect(p.r * 0.3, -2, p.r + 4, 4);
+    // 손에 든 것
+    const it = p.inv && p.inv[p.sel], d = it && C.ITEMS[it.k];
+    if (!it) { // 맨주먹: 휘두를 때 주먹이 앞으로 나감
+      const k = p.swingT > 0 ? Math.sin((p.swingT / 0.22) * Math.PI) : 0;
+      ctx.fillStyle = "#d9b27a"; ctx.strokeStyle = "#2a1a0e"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.r * 0.7 + k * 14, 6, 4.5, 0, 6.28); ctx.fill(); ctx.stroke();
+    }
+    if (d && d.t === "gun") {
+      const L = it.k === "rifle" ? 22 : it.k === "shotgun" ? 18 : it.k === "smg" ? 14 : it.k === "bow" ? 0 : 10;
+      if (it.k === "bow") {
+        ctx.strokeStyle = "#7a5233"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(p.r * 0.6, 0, p.r + 2, -1.1, 1.1); ctx.stroke();
+        ctx.strokeStyle = "#ddd"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(p.r * 0.6 + Math.cos(-1.1) * (p.r + 2), Math.sin(-1.1) * (p.r + 2)); ctx.lineTo(p.r * 0.6 + Math.cos(1.1) * (p.r + 2), Math.sin(1.1) * (p.r + 2)); ctx.stroke();
+      } else {
+        ctx.fillStyle = "#222";
+        ctx.fillRect(p.r * 0.3, -3.5, p.r + L, 7);
+        ctx.fillStyle = it.k === "shotgun" ? "#6a4a2a" : "#3a3a3a";
+        ctx.fillRect(p.r * 0.3, -2, p.r + L - 8, 4);
+      }
+    } else if (d && d.t === "melee") {
+      // 휘두르는 중이면 앞에서 옆으로 쓸고 지나감
+      const sw = p.swingT > 0 ? (p.swingT / 0.22 - 0.5) * d.arc : -0.5;
+      const L = d.reach * 0.75;
+      ctx.save(); ctx.rotate(sw);
+      ctx.strokeStyle = it.k === "bat" ? "#b08850" : it.k === "knife" ? "#cfd6dc" : it.k === "spear" ? "#8a6a48" : "#7a7a80";
+      ctx.lineWidth = it.k === "bat" ? 6 : it.k === "knife" ? 3 : 4;
+      ctx.beginPath(); ctx.moveTo(p.r * 0.5, 0); ctx.lineTo(p.r * 0.5 + L, 0); ctx.stroke();
+      if (it.k === "axe") { ctx.fillStyle = "#aab"; ctx.fillRect(p.r * 0.5 + L - 10, -9, 10, 12); }
+      if (it.k === "spear") { ctx.fillStyle = "#ccd"; ctx.beginPath(); ctx.moveTo(p.r * 0.5 + L + 10, 0); ctx.lineTo(p.r * 0.5 + L - 2, -4); ctx.lineTo(p.r * 0.5 + L - 2, 4); ctx.fill(); }
+      ctx.restore();
+    } else if (d && d.t === "throw") {
+      ctx.fillStyle = it.k === "molotov" ? "#6aa04a" : "#3e4a2e";
+      ctx.beginPath(); ctx.arc(p.r + 3, 4, 5, 0, 6.28); ctx.fill();
+    } else if (d) {
+      ctx.font = "12px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(d.icon, p.r + 4, 5); ctx.textBaseline = "alphabetic";
+    }
     if (muzzle[p.id] > 0) {
       muzzle[p.id] -= dt;
       ctx.fillStyle = "rgba(255,220,120,0.95)";
@@ -1486,7 +1593,7 @@ EFD.Render = (function () {
 
     // 재장전 원
     if (p.reloadT > 0) {
-      const k = 1 - p.reloadT / p.st.reloadTime;
+      const k = 1 - p.reloadT / (p.reloadMax || 1);
       ctx.strokeStyle = "rgba(255,230,150,0.9)"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 9, -Math.PI / 2, -Math.PI / 2 + k * 6.28); ctx.stroke();
     }

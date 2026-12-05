@@ -97,6 +97,7 @@ EFD.Audio = (function () {
     switch (e.t) {
       case "shot":
         if (!throttle("shot", 45)) break;
+        if (e.k === "bow") { noise(0.08, 1600, "bandpass", mine ? 0.2 : 0.08, 2); break; }
         if (!playBuf("gun", mine ? 0.35 : 0.15, 0.95 + Math.random() * 0.1)) {
           noise(0.08, 2400, "highpass", mine ? 0.35 : 0.15);
           tone(140, 0.07, "square", mine ? 0.12 : 0.05, 60);
@@ -132,6 +133,16 @@ EFD.Audio = (function () {
         break;
       case "smash": if (throttle("smash", 40)) { noise(0.28, 500, "lowpass", 0.4); noise(0.12, 2200, "bandpass", 0.15, 2); } break;
       case "floor": if (mine) { [0, 90, 180].forEach((d, i) => setTimeout(() => noise(0.05, e.fl ? 600 + i * 150 : 900 - i * 150, "bandpass", 0.2, 3), d)); } break;
+      case "swing": if (mine) { noise(0.1, e.hit ? 600 : 2600, "bandpass", e.hit ? 0.35 : 0.15, 2); if (e.hit) tone(120, 0.08, "square", 0.1, 60); } break;
+      case "throw": if (mine) noise(0.15, 1800, "bandpass", 0.15, 1); break;
+      case "fire": noise(0.6, 900, "lowpass", 0.3); break;
+      case "wallbreak": noise(0.9, 220, "lowpass", 0.7); setTimeout(() => noise(0.5, 600, "lowpass", 0.35), 150); break;
+      case "loot": if (mine) { tone(700, 0.05, "triangle", 0.12); setTimeout(() => tone(1050, 0.07, "triangle", 0.12), 60); } break;
+      case "consume": if (mine) { noise(0.12, 1200, "bandpass", 0.2, 3); setTimeout(() => noise(0.12, 900, "bandpass", 0.2, 3), 150); } break;
+      case "equip": case "invmove": case "drop": if (mine) tone(500, 0.04, "square", 0.06); break;
+      case "dry": if (mine) tone(1500, 0.03, "square", 0.08); break;
+      case "invfull": case "full": if (mine) tone(160, 0.1, "square", 0.1); break;
+      case "wbreak": if (mine) { noise(0.2, 2500, "highpass", 0.3); tone(300, 0.2, "sawtooth", 0.1, 80); } break;
       case "won": [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => tone(f, 0.3, "triangle", 0.2), i * 110)); break;
     }
   }

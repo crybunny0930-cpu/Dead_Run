@@ -117,6 +117,57 @@ EFD.CONFIG = {
     magnet: 90,               // 경험치를 끌어당기는 거리
   },
 
+  // ── 아이템 ─────────────────────────────────────────────
+  //  t: 종류 (gun 총·활 / melee 근접 / throw 던지기 / food 음식 / med 의약품 / ammo 탄약)
+  //  cls: 사거리 (far 원거리 / mid 중거리 / near 근거리)
+  //  dur: 내구도 (총은 쏠 때마다, 근접 무기는 휘두를 때마다 1씩 닳음. 0이 되면 부서짐)
+  //  총: ammo 쓰는 탄약 / mag 탄창 / rate 초당 발사 / reload 재장전(초) / speed 탄속 / range 사거리 / spread 퍼짐 / pellets 한 번에 나가는 탄 수
+  //  근접: reach 닿는 거리 / arc 휘두르는 각도(라디안) / rate 초당 휘두르기 / kb 밀쳐내기
+  //  음식: food 배고픔 회복 / water 목마름 회복 / hp 체력 회복
+  //  max: 한 칸에 겹쳐 담을 수 있는 수
+  ITEMS: {
+    pistol:   { name: "권총",       icon: "🔫", t: "gun", cls: "far", ammo: "a9",  dmg: 3,   rate: 4.5, mag: 12, reload: 1.1, speed: 900,  range: 620, spread: 0.05, pellets: 1, kb: 110, dur: 220, w: 9 },
+    smg:      { name: "기관단총",   icon: "🔫", t: "gun", cls: "far", ammo: "a9",  dmg: 2.2, rate: 11,  mag: 30, reload: 1.6, speed: 950,  range: 560, spread: 0.11, pellets: 1, kb: 70,  dur: 400, w: 4 },
+    shotgun:  { name: "산탄총",     icon: "🔫", t: "gun", cls: "far", ammo: "a12", dmg: 2.2, rate: 1.3, mag: 6,  reload: 2.0, speed: 820,  range: 420, spread: 0.07, pellets: 6, kb: 220, dur: 120, w: 4 },
+    rifle:    { name: "소총",       icon: "🔫", t: "gun", cls: "far", ammo: "a76", dmg: 9,   rate: 1.6, mag: 5,  reload: 1.8, speed: 1400, range: 900, spread: 0.01, pellets: 1, kb: 200, dur: 150, w: 3, pierce: 2 },
+    bow:      { name: "활",         icon: "🏹", t: "gun", cls: "mid", ammo: "arrow", dmg: 7, rate: 1.4, mag: 1, reload: 0.45, speed: 760, range: 520, spread: 0.02, pellets: 1, kb: 160, dur: 160, w: 4, pierce: 1, silent: true },
+    spear:    { name: "창",         icon: "🔱", t: "melee", cls: "mid", dmg: 6,  reach: 92, arc: 0.55, rate: 1.6, kb: 240, dur: 90,  w: 4 },
+    pipe:     { name: "쇠파이프",   icon: "🪛", t: "melee", cls: "mid", dmg: 5,  reach: 74, arc: 1.3,  rate: 1.7, kb: 300, dur: 110, w: 5 },
+    bat:      { name: "야구 방망이", icon: "🏏", t: "melee", cls: "near", dmg: 5, reach: 58, arc: 1.6,  rate: 2.0, kb: 320, dur: 80,  w: 6 },
+    knife:    { name: "칼",         icon: "🔪", t: "melee", cls: "near", dmg: 4, reach: 44, arc: 1.1,  rate: 3.4, kb: 90,  dur: 140, w: 7 },
+    axe:      { name: "도끼",       icon: "🪓", t: "melee", cls: "near", dmg: 9, reach: 56, arc: 1.4,  rate: 1.3, kb: 260, dur: 70,  w: 4 },
+    fist:     { name: "맨주먹",     icon: "✊", t: "melee", cls: "near", dmg: 1.5, reach: 38, arc: 1.2, rate: 2.6, kb: 150, w: 0 }, // 빈 칸일 때 (줍거나 떨어지지 않음)
+    grenade:  { name: "수류탄",     icon: "💣", t: "throw", cls: "mid", dmg: 40, blast: 120, throwDist: 420, fuse: 1.1, max: 4, w: 4 },
+    molotov:  { name: "화염병",     icon: "🍾", t: "throw", cls: "mid", dmg: 22, blast: 95,  throwDist: 380, fuse: 0,   max: 4, w: 3 },
+    a9:       { name: "9mm 탄",     icon: "🟡", t: "ammo", max: 90, pack: [10, 24], w: 12 },
+    a12:      { name: "산탄",       icon: "🔴", t: "ammo", max: 40, pack: [4, 10],  w: 7 },
+    a76:      { name: "소총탄",     icon: "🟠", t: "ammo", max: 40, pack: [4, 10],  w: 6 },
+    arrow:    { name: "화살",       icon: "➶",  t: "ammo", max: 30, pack: [4, 9],   w: 5 },
+    can:      { name: "통조림",     icon: "🥫", t: "food", food: 45, water: 0,  max: 5, w: 8 },
+    bread:    { name: "빵",         icon: "🍞", t: "food", food: 30, water: -5, max: 5, w: 8 },
+    choco:    { name: "초코바",     icon: "🍫", t: "food", food: 18, water: 0,  max: 8, w: 9 },
+    water:    { name: "생수",       icon: "💧", t: "food", food: 0,  water: 50, max: 5, w: 10 },
+    soda:     { name: "탄산음료",   icon: "🥤", t: "food", food: 6,  water: 32, max: 5, w: 8 },
+    bandage:  { name: "붕대",       icon: "🩹", t: "med", hp: 1, max: 6, w: 7 },
+    medkit:   { name: "구급상자",   icon: "⛑️", t: "med", hp: 3, max: 3, w: 2 },
+  },
+  START_GUNS: ["pistol", "pistol", "smg", "shotgun", "rifle", "bow"], // 시작 원거리 무기 (무작위)
+  INV_SIZE: 12,               // 가방 칸 수 (하단 바 2칸은 따로)
+  // 건물 종류별로 나오는 아이템 (숫자 = 나올 확률 비중)
+  LOOT: {
+    house:    { can: 3, bread: 2, choco: 2, water: 3, soda: 2, bandage: 2, medkit: 0.4, knife: 1, bat: 0.8, a9: 1.2, a12: 0.5, pipe: 0.5 },
+    mart:     { can: 4, bread: 3, choco: 3, water: 4, soda: 3, bandage: 1, knife: 0.6, bat: 0.4, molotov: 0.4 },
+    gun:      { pistol: 1.5, smg: 1, shotgun: 1, rifle: 1, bow: 0.8, a9: 4, a12: 3, a76: 3, arrow: 2, grenade: 1.5 },
+    hardware: { axe: 1.5, pipe: 1.5, bat: 1, knife: 1, spear: 1, molotov: 1, arrow: 0.6 },
+    store:    { bandage: 2, medkit: 0.6, choco: 2, water: 2, soda: 1.5, knife: 0.5 },
+    food:     { can: 3, bread: 3, water: 3, soda: 2, knife: 1 },
+    gas:      { water: 3, soda: 3, choco: 3, molotov: 2, pipe: 1 },
+    other:    { can: 1.5, water: 1.5, choco: 1.5, bandage: 1, bat: 0.5, pipe: 0.5, a9: 0.7, grenade: 0.2 },
+  },
+  // 배고픔·목마름 (100 = 배부름). 0이 되면 starveHurt초마다 체력 1씩 잃음
+  STATUS: { hungerTime: 420, thirstTime: 300, starveHurt: 25 },
+  ZOMBIE_DROP: 0.07,          // 좀비가 쓰러지며 아이템(탄약·음식)을 떨어뜨릴 확률
+
   // ── 기본 무기 ─────────────────────────────────────────
   WEAPON: {
     dmg: 3,
@@ -182,11 +233,11 @@ EFD.CONFIG = {
   // ── 레벨업 업그레이드 (한 판 동안만 유지) ──────────────
   //  max: 최대 중첩 횟수
   UPGRADES: [
-    { id: "dmg",       name: "강화 탄두",   icon: "💥", desc: "피해량 +25%",                       max: 8 },
+    { id: "dmg",       name: "강화 탄두",   icon: "💥", desc: "모든 무기 피해량 +25%",              max: 8 },
     { id: "rate",      name: "방아쇠 개조", icon: "🔥", desc: "연사 속도 +18%",                    max: 6 },
-    { id: "mag",       name: "확장 탄창",   icon: "📦", desc: "탄창 +6발",                         max: 5 },
+    { id: "mag",       name: "확장 탄창",   icon: "📦", desc: "총 탄창 +35%",                      max: 5 },
     { id: "reload",    name: "빠른 손",     icon: "✋", desc: "재장전 시간 -20%",                  max: 4 },
-    { id: "multi",     name: "산탄 개조",   icon: "🔱", desc: "한 번에 총알 +1발 (퍼짐 증가)",      max: 4 },
+    { id: "multi",     name: "산탄 개조",   icon: "🔱", desc: "총: 한 번에 총알 +1발 (퍼짐 증가)",  max: 4 },
     { id: "pierce",    name: "관통탄",      icon: "🗡️", desc: "총알이 좀비 1마리 더 관통",          max: 4 },
     { id: "velocity",  name: "고속탄",      icon: "➶",  desc: "탄속 +20%, 사거리 +15%",            max: 3 },
     { id: "speed",     name: "사막 장화",   icon: "👢", desc: "이동 속도 +10%",                    max: 4 },

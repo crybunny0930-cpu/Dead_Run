@@ -64,7 +64,7 @@
     R.setLocal(PID);
     R.reset(state);
     I.releaseAll();
-    mode = "play"; paused = false; endTimer = 0; acc = 0; setMap(false);
+    mode = "play"; paused = false; endTimer = 0; acc = 0; setMap(false); setInv(false);
     save.best.runs++; store();
     document.body.classList.add("playing");
     show(null);
@@ -124,6 +124,7 @@
     const me = state.players[PID];
     const scr = R.screenOf(me.x, me.y);
     const cmd = I.command(scr, autoAim(me));
+    if (invOpen) cmd.fire = false; // 가방을 보는 동안은 쏘지 않음 (게임은 계속 진행)
     Sim.step(state, { [PID]: cmd });
     drainEvents();
   }
@@ -140,7 +141,10 @@
   // 터치·게임패드용 자동 조준: 사거리 안 가장 가까운 좀비
   function autoAim(me) {
     if (!save.settings.autoAim || !(I.isTouch || I.usingPad) || !me.alive) return null;
-    let best = null, bd = Math.min(me.st.range, 560) ** 2;
+    // 총·근접 무기를 들었을 때만 (수류탄·음식을 저절로 쓰지 않게)
+    const it = me.inv[me.sel], d = it ? C.ITEMS[it.k] : C.ITEMS.fist;
+    if (d.t !== "gun" && d.t !== "melee") return null;
+    let best = null, bd = (d.t === "gun" ? Math.min(d.range * me.st.rangeMul, 560) : d.reach + 30) ** 2;
     for (const e of state.enemies) {
       const d = (e.x - me.x) ** 2 + (e.y - me.y) ** 2;
       if (d < bd) { bd = d; best = e; }
@@ -168,7 +172,25 @@
       case "bossdie": banner("알파 좀비 처치!", "green"); break;
       case "won": banner("탈출 성공!", "green", 3000); break;
       case "pdie": if (e.pid === PID) banner("사망", "red", 3000); break;
+      case "wbreak": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name}이(가) 부서졌다!`, "red"); break;
+      case "invfull": if (e.pid === PID) toast("가방이 가득 찼다", "red"); break;
+      case "loot": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name} 획득`); break;
+      case "consume": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name} 사용`); break;
+      case "full": if (e.pid === PID) toast("체력이 가득 찼다"); break;
+      case "dry": if (e.pid === PID) toast("탄약이 없다!", "red"); break;
+      case "wallbreak": break;
     }
+  }
+
+  // 짧은 알림 (아이템 획득 등) — 안내 문구 아래에 잠깐
+  let toastT = null;
+  function toast(msg, cls) {
+    const el = $("pickHint");
+    el.dataset.toast = "1";
+    el.textContent = hudCache.pickHint = msg;
+    el.style.color = cls === "red" ? "#ff8a6a" : "#ffe08a";
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { el.dataset.toast = ""; el.style.color = ""; }, 1300);
   }
 
   // ── HUD ───────────────────────────────────────────────
@@ -210,13 +232,150 @@
       setText("esclabel", z.inside ? `버티는 중... ${Math.ceil(z.need - z.hold)}초` : "탈출 지점으로 가라!");
     }
 
-    const am = $("ammo");
-    if (me.reloadT > 0) { setHtml("ammo", `장전 중...<small>${me.st.magSize}발</small>`); am.className = "rel"; }
-    else { setHtml("ammo", `${me.ammo} / ${me.st.magSize}<small>${I.isTouch ? "" : "R 재장전"}</small>`); am.className = me.ammo <= Math.ceil(me.st.magSize * 0.25) ? "low" : ""; }
+    // 하단 바 두 칸
+    for (let i = 0; i < 2; i++) setHtml("hs" + i, slotHtml(me, i));
+    // 배고픔·목마름
+    $("hungerFill").style.width = me.hunger + "%";
+    $("thirstFill").style.width = me.thirst + "%";
+    $("stH").className = me.hunger < 15 ? "crit" : "";
+    $("stT").className = me.thirst < 15 ? "crit" : "";
     $("dashfill").style.width = (1 - me.dashCd / me.st.dashCd) * 100 + "%";
     $("btnDash").classList.toggle("on", me.dashCd <= 0);
-    $("btnUse").classList.toggle("show", me.alive && !!EFD.World.doorNear(state, me));
+    // 줍기 / 문 안내
+    const item = me.alive ? nearItem(me) : null, door = me.alive && !item ? EFD.World.doorNear(state, me) : null;
+    const ph = $("pickHint");
+    if (!ph.dataset.toast) {
+      const key = I.isTouch ? "" : "[E] ";
+      setText("pickHint", item ? `${key}${C.ITEMS[item.it.k].icon} ${itemLabel(item.it)} 줍기` : "");
+    }
+    $("btnUse").classList.toggle("show", !!(item || door));
+    setText("btnUse", item ? "✋ 줍기" : "🚪 문");
+    if (invOpen && performance.now() - invDrawn > 250) drawInv();
   }
+
+  // ── 아이템 · 하단 바 · 가방 ─────────────────────────────
+  const IT = C.ITEMS;
+  function nearItem(me) {
+    let best = null, bd = (me.r + 38) ** 2;
+    for (const g of state.items) {
+      if (g.dead || (g.fl || 0) !== (me.fl || 0)) continue;
+      const d = (g.x - me.x) ** 2 + (g.y - me.y) ** 2;
+      if (d < bd) { bd = d; best = g; }
+    }
+    return best;
+  }
+  function itemLabel(it) { const d = IT[it.k]; return d.name + (it.n > 1 ? ` ×${it.n}` : ""); }
+  function ammoOf(me, k) { let n = 0; for (const o of me.inv) if (o && o.k === k) n += o.n; return n; }
+  function magOf(me, d) { return Math.max(1, Math.round(d.mag * (1 + 0.35 * me.st.magUp))); }
+  const CLS = { far: "원거리", mid: "중거리", near: "근거리" };
+  const durBar = (it) => { const d = IT[it.k]; if (!d.dur) return ""; const k = it.dur / d.dur; return `<div class="du"><i style="width:${k * 100}%;background:${k < 0.25 ? "#ff6a4a" : k < 0.5 ? "#f0c04a" : "#8fd16a"}"></i></div>`; };
+  function slotHtml(me, i) {
+    const it = me.inv[i], on = me.sel === i;
+    $("hs" + i).classList.toggle("on", on);
+    if (!it) return `<span class="k">${i + 1}</span><span class="ic" style="opacity:.5">✊</span><span class="empty">맨주먹</span>`;
+    const d = IT[it.k];
+    let sub = "";
+    if (d.t === "gun") {
+      const mag = magOf(me, d), res = ammoOf(me, d.ammo);
+      if (on && me.reloadT > 0) sub = `<div class="am rel">장전 중…</div>`;
+      else sub = `<div class="am ${it.mag <= Math.ceil(mag * 0.25) ? "low" : ""}">${it.mag}<small>/${mag} 🎒${res}</small></div>`;
+    } else if (d.max) sub = `<div class="am">×${it.n}</div>`;
+    else sub = `<div class="am"><small>${CLS[d.cls] || ""}</small></div>`;
+    return `<span class="k">${i + 1}</span><span class="ic">${d.icon}</span><div style="min-width:0"><div class="nm">${d.name}</div>${sub}</div>${durBar(it)}`;
+  }
+  for (let i = 0; i < 2; i++) {
+    const el = document.querySelector(`.hs[data-i="${i}"]`);
+    el.id = "hs" + i;
+    el.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); selectSlot(i); });
+  }
+  function selectSlot(i) {
+    if (!state || mode !== "play") return;
+    const me = state.players[PID];
+    // 이미 든 칸의 음식·약을 누르면 바로 먹음 (터치용)
+    if (me.sel === i && me.inv[i] && (IT[me.inv[i].k].t === "food" || IT[me.inv[i].k].t === "med")) I.pressAct({ op: "use", i });
+    else I.pressAct({ op: "sel", i });
+  }
+
+  let invOpen = false, invPick = -1, invDrawn = 0;
+  function setInv(v) {
+    if (v && (mode !== "play" || paused || !$("levelup").hidden)) return;
+    if (!v && !invOpen) return;
+    invOpen = v; invPick = -1;
+    $("inv").hidden = !v;
+    if (v) { I.releaseAll(); drawInv(); }
+    A.ui();
+  }
+  function toggleInv() { setInv(!invOpen); }
+  I.onTab = toggleInv;
+  function cellHtml(me, i) {
+    const it = me.inv[i];
+    const cls = "ic2" + (i < 2 ? " hb" : "") + (invPick === i ? " pick" : "") + (i === me.sel ? " on" : "");
+    if (!it) return `<button class="${cls}" data-i="${i}">${i < 2 ? `<span class="t">${i + 1}</span>` : ""}</button>`;
+    const d = IT[it.k];
+    const n = d.t === "gun" ? `${it.mag}` : it.n > 1 ? `×${it.n}` : "";
+    return `<button class="${cls}" data-i="${i}" title="${d.name}">${i < 2 ? `<span class="t">${i + 1}</span>` : ""}${d.icon}<span class="n">${n}</span>${durBar(it)}</button>`;
+  }
+  function itemInfo(me, it) {
+    const d = IT[it.k];
+    const tName = { gun: "원거리 무기", melee: "근접 무기", throw: "투척 무기 (일회용)", ammo: "탄약", food: "음식", med: "의약품" }[d.t];
+    let s = `<b>${d.icon} ${d.name}</b> <span style="color:var(--dim)">· ${tName}${d.cls && d.t !== "throw" ? " · " + CLS[d.cls] : ""}</span><br>`;
+    const m = me.st;
+    if (d.t === "gun") s += `피해 ${(d.dmg * m.dmgMul).toFixed(1)}${d.pellets > 1 ? ` ×${d.pellets + m.multi}발` : ""} · 초당 ${(d.rate * m.rateMul).toFixed(1)}발 · 탄창 ${magOf(me, d)} · 사거리 ${Math.round(d.range * m.rangeMul)} · 탄약: ${IT[d.ammo].name} (${ammoOf(me, d.ammo)})`;
+    else if (d.t === "melee") s += `피해 ${(d.dmg * m.dmgMul).toFixed(1)} · 길이 ${d.reach} · 초당 ${(d.rate * m.rateMul).toFixed(1)}회`;
+    else if (d.t === "throw") s += `피해 ${d.dmg} · 폭발 반경 ${d.blast}${it.k === "molotov" ? " · 땅에 불길" : ""}`;
+    else if (d.t === "ammo") s += `총에 넣는 탄약 (최대 ${d.max}개씩 겹침)`;
+    else if (d.t === "food") s += [d.food ? `배고픔 ${d.food > 0 ? "+" : ""}${d.food}` : "", d.water ? `목마름 ${d.water > 0 ? "+" : ""}${d.water}` : ""].filter(Boolean).join(" · ");
+    else if (d.t === "med") s += `체력 +${d.hp}`;
+    if (d.dur) s += `<br>내구도 ${it.dur} / ${d.dur}`;
+    return s;
+  }
+  function drawInv() {
+    invDrawn = performance.now();
+    const me = state && state.players[PID];
+    if (!me) return;
+    let h = "";
+    for (let i = 0; i < 2; i++) h += cellHtml(me, i);
+    $("invHand").innerHTML = h;
+    h = "";
+    for (let i = 2; i < me.inv.length; i++) h += cellHtml(me, i);
+    $("invBag").innerHTML = h;
+    const m = me.st, row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
+    $("invStat").innerHTML =
+      row("❤️ 체력", `${me.hp} / ${me.maxHp}`) + row("🍖 배고픔", Math.ceil(me.hunger) + " / 100") + row("💧 목마름", Math.ceil(me.thirst) + " / 100") +
+      row("⭐ 레벨", `${me.level} (${me.xp}/${me.xpNext})`) + row("💀 처치", me.kills) + row("🏃 이동 속도", Math.round(m.moveSpeed)) +
+      row("⚔️ 피해 배율", "×" + m.dmgMul.toFixed(2)) + row("🔥 공격 속도", "×" + m.rateMul.toFixed(2)) + row("🔄 재장전", "×" + m.reloadMul.toFixed(2)) +
+      row("🎯 치명타", Math.round(m.crit * 100) + "%") + (m.pierce ? row("➶ 관통", "+" + m.pierce) : "") + (m.regen ? row("➕ 재생", "있음") : "");
+    const sel = invPick >= 0 ? me.inv[invPick] : null;
+    if (sel) {
+      const d = IT[sel.k];
+      $("invInfo").innerHTML = itemInfo(me, sel) + "<br>" +
+        (d.t === "food" || d.t === "med" ? `<button class="btn small main" data-op="use">사용</button>` : "") +
+        (invPick >= 2 ? `<button class="btn small" data-op="h0">1번 칸으로</button><button class="btn small" data-op="h1">2번 칸으로</button>` : "") +
+        `<button class="btn small" data-op="drop">버리기</button>`;
+    } else $("invInfo").innerHTML = `<span style="color:var(--dim)">칸을 눌러 아이템을 확인하세요.</span>`;
+  }
+  $("inv").addEventListener("pointerdown", (e) => e.stopPropagation());
+  $("inv").addEventListener("click", (e) => {
+    if (!state) return;
+    const me = state.players[PID];
+    const cell = e.target.closest(".ic2"), op = e.target.closest("[data-op]");
+    if (cell) {
+      const i = +cell.dataset.i;
+      if (invPick < 0) { if (me.inv[i]) invPick = i; }
+      else if (invPick === i) invPick = -1;
+      else { I.pressAct({ op: "swap", a: invPick, b: i }); invPick = -1; }
+      A.ui();
+    } else if (op && invPick >= 0) {
+      const o = op.dataset.op;
+      if (o === "use") I.pressAct({ op: "use", i: invPick });
+      else if (o === "drop") { I.pressAct({ op: "drop", i: invPick }); invPick = -1; }
+      else { I.pressAct({ op: "swap", a: invPick, b: o === "h0" ? 0 : 1 }); invPick = -1; }
+      A.ui();
+    }
+    setTimeout(drawInv, 40); // 다음 틱에 반영된 뒤 다시 그림
+    drawInv();
+  });
+  $("invClose").onclick = () => setInv(false);
 
   // ── 레벨업 ────────────────────────────────────────────
   const UP = {};
@@ -225,6 +384,7 @@
 
   function openLevelUp() {
     const me = state.players[PID];
+    setInv(false);
     I.releaseAll();
     choiceShownAt = performance.now();
     $("cards").innerHTML = me.choices.map((id, i) => {
@@ -286,9 +446,11 @@
 
   window.addEventListener("keydown", (e) => {
     if (mode === "play" && e.code === "KeyM") toggleMap();
+    if (mode === "play" && $("levelup").hidden && !paused && (e.code === "Digit1" || e.code === "Digit2")) selectSlot(+e.code.slice(5) - 1);
     if (mode === "play" && (e.code === "Escape" || e.code === "KeyP")) {
       if (!$("levelup").hidden) return;
       if (mapOpen && e.code === "Escape") { setMap(false); return; }
+      if (invOpen && e.code === "Escape") { setInv(false); return; }
       setPause(!paused);
     }
     if (!$("levelup").hidden && /^Digit[1-3]$/.test(e.code)) pickChoice(+e.code.slice(5) - 1);
@@ -299,7 +461,7 @@
   function finishRun(quit) {
     if (mode !== "play") return;
     mode = "over";
-    setMap(false);
+    setMap(false); setInv(false);
     const me = state.players[PID];
     const won = state.phase === "won";
     const reached = state.phase === "escape" || won ? C.WAVES.length : state.wave + 1;
@@ -319,7 +481,7 @@
     $("resTitle").style.color = won ? "var(--green)" : "var(--blood)";
     $("resSub").textContent = won ? "구조 트럭이 모래폭풍 속으로 사라진다. 이번엔 살아남았다." :
       quit ? "다음엔 끝까지 버텨보자." : `웨이브 ${reached}에서 쓰러졌다. 사막은 자비가 없다.`;
-    const acc = me.shots ? Math.round((me.hits / Math.max(1, me.shots * me.st.multishot)) * 100) : 0;
+    const acc = me.shots ? Math.min(100, Math.round((me.hits / Math.max(1, me.shots)) * 100)) : 0;
     $("resStat").innerHTML =
       `<span>생존 시간</span><b>${fmt(state.time)}</b>` +
       `<span>도달 웨이브</span><b>${won ? "탈출" : reached + " / " + C.WAVES.length}</b>` +
@@ -380,6 +542,7 @@
   bindHold("btnDash", () => I.pressDash());
   bindHold("btnReload", () => I.pressReload());
   bindHold("btnUse", () => I.pressUse());
+  bindHold("btnBag", () => toggleInv());
   document.addEventListener("pointerdown", () => A.unlock(), { once: true });
 
   $("zlist").innerHTML = Object.keys(C.ENEMIES).map((k) => {

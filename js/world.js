@@ -769,6 +769,7 @@ EFD.World = (function () {
 
       const name = floors === 1 ? "단층 주택" : floors === 2 ? "2층 주택" : "3층 빌라";
       const B = building(x, y, w, h, "house", name, doors, floors, basement);
+      B.loot = "house";
       for (const st of stairs) addStair(st);
 
       const fls = [];
@@ -898,6 +899,7 @@ EFD.World = (function () {
           }
         }
         const B = building(bx, by, w, h, "mart", uniq(MART_NAMES), doors, 1, !!st);
+        B.loot = "mart";
         const id = B.id, placed = [];
         const add = (x, y, ww, hh, k) => { placed.push({ x, y, w: ww, h: hh }); rect(x, y, ww, hh, k, id, 0); };
         for (const q of plan) add(q.x, q.y, q.w, q.h, q.k);
@@ -936,6 +938,7 @@ EFD.World = (function () {
                 st = fitStair(stairCand(inner, rnd(s) < 0.5 ? "e" : "w", opp[out], 0, BASE, nid), inner, pre, []);
             }
             const B = building(ux, sy, w2, sh, "shop", nm, doors, 1, !!st);
+            B.loot = { conv: "mart", gun: "gun", hardware: "hardware", food: "food", cafe: "food", bakery: "food", meat: "food", store: "store" }[kind] || "other";
             if (st) addStair(st);
             furnish(inner, ROOM[kind], B.id, 0, st ? B.zones.concat([st.res]) : B.zones, st ? [st.res] : []);
             ensureWalkable(B, 0, st ? B.keys.concat(stairKeys(st, 0)) : B.keys);
@@ -956,6 +959,7 @@ EFD.World = (function () {
         s.canopies.push({ x: cx, y: cy, w: cw, h: ch, name: "주유소" });
         for (const px of [0.3, 0.7]) for (const py of [0.3, 0.7]) rect(cx + cw * px - 11, cy + ch * py - 17, 22, 34, "pump", 0, 0);
         const B = building(b.x + b.w - 210, b.y + b.h - 170, 190, 150, "gas", "주유소 매점", [{ side: "n", at: 0.4 }, { side: "w", at: 0.5 }]);
+        B.loot = "gas";
         furnish({ x: B.x + TW.wall, y: B.y + TW.wall, w: B.w - 2 * TW.wall, h: B.h - 2 * TW.wall }, ROOM.conv, B.id, 0, B.zones, []);
         ensureWalkable(B, 0, B.keys);
         if (rnd(s) < 0.8) wreck(cx + cw * 0.5, cy + ch * 0.3, R(-0.2, 0.2));
@@ -1262,6 +1266,57 @@ EFD.World = (function () {
     for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) N.blk[f * N.n + x + y * N.cols] = navBlocked(s, f, (x + 0.5) * NC, (y + 0.5) * NC) ? 1 : 0;
   }
 
+  /** 폭발로 벽 무너뜨리기: 반경 R 안의 벽(같은 층)에 구멍을 뚫고 잔해를 남김. 무너진 벽 수를 돌려줌 */
+  function breakWalls(s, x, y, R, fl) {
+    fl = fl || 0;
+    const I = index(s), N = I.nav, hit = [];
+    rectsNear(s, x, y, R, fl, (q) => { if ((q.k === "wall" || q.k === "ruin") && !q.dead) hit.push(q); });
+    if (!hit.length) return 0;
+    if (!s.rid) s.rid = s.rects.reduce((m, q) => Math.max(m, q.id || 0), 0);
+    let n = 0;
+    const touched = [];
+    for (const q of hit) {
+      loc(s, q, x, y);
+      const hor = q.w >= q.h;
+      const along = hor ? LX : LY, a0 = hor ? q.x : q.y, a1 = hor ? q.x + q.w : q.y + q.h;
+      const d = Math.abs(hor ? LY - (q.y + q.h / 2) : LX - (q.x + q.w / 2));
+      if (d >= R) continue;
+      const half = Math.sqrt(R * R - d * d) * 0.8;
+      const h0 = Math.max(a0, along - half), h1 = Math.min(a1, along + half);
+      if (h1 - h0 < 12) continue;
+      q.dead = true; q.broken = true;
+      touched.push(q.wb || q);
+      const piece = (p0, p1) => {
+        if (p1 - p0 < 8) return;
+        const nq = { ...q, id: ++s.rid, dead: false, broken: false };
+        if (hor) { nq.x = p0; nq.w = p1 - p0; } else { nq.y = p0; nq.h = p1 - p0; }
+        nq.wb = worldBox(s, nq);
+        s.rects.push(nq);
+        const B = nq.wb;
+        const cx0 = clamp(Math.floor(B.x / IC), 0, I.cols - 1), cx1 = clamp(Math.floor((B.x + B.w) / IC), 0, I.cols - 1);
+        const cy0 = clamp(Math.floor(B.y / IC), 0, I.rows - 1), cy1 = clamp(Math.floor((B.y + B.h) / IC), 0, I.rows - 1);
+        for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) I.cells[cx + cy * I.cols].r.push(nq);
+      };
+      piece(a0, h0); piece(h1, a1);
+      // 잔해 (벽이 있던 자리에 흩어진 돌무더기)
+      const rb = hor ? { x: h0, y: q.y - 10, w: h1 - h0, h: q.h + 20 } : { x: q.x - 10, y: h0, w: q.w + 20, h: h1 - h0 };
+      const dc = { k: "rubble", ...rb, fl: q.fl || 0, b: q.b, fr: q.fr, seed: q.id };
+      dc.wb = worldBox(s, dc);
+      s.decos.push(dc);
+      const bb = q.b && s.buildings.find((x) => x.id === q.b);
+      if (bb && !(q.fl || 0)) bb.broke = true;
+      n++;
+    }
+    // 길찾기 지도에서 그 자리를 다시 계산
+    for (const B of touched) {
+      const ax = Math.max(0, Math.floor((B.x - 16) / NC)), bx = Math.min(N.cols - 1, Math.floor((B.x + B.w + 16) / NC));
+      const ay = Math.max(0, Math.floor((B.y - 16) / NC)), by = Math.min(N.rows - 1, Math.floor((B.y + B.h + 16) / NC));
+      for (let yy = ay; yy <= by; yy++) for (let xx = ax; xx <= bx; xx++) N.blk[fl * N.n + xx + yy * N.cols] = navBlocked(s, fl, (xx + 0.5) * NC, (yy + 0.5) * NC) ? 1 : 0;
+    }
+    if (n) s.rv = (s.rv || 0) + 1;
+    return n;
+  }
+
   /** 탈출 지점 등을 위해 그 주변 장애물·건물을 통째로 치움 */
   function clearArea(s, x, y, r) {
     const gone = new Set();
@@ -1450,7 +1505,7 @@ EFD.World = (function () {
     return { x: tx, y: ty, direct: false };
   }
 
-  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, buildingOn, stairs, destroyRect, clearArea, updateFlow, steer, index,
+  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, buildingOn, stairs, destroyRect, breakWalls, clearArea, updateFlow, steer, index,
     toL, toW, frameOf, inside, center, doorNear, useDoor, outside, inPoly };
 })();
 
