@@ -24,6 +24,64 @@ EFD.CONFIG = {
     roadWrecks: 40,           // 도로 위 폐차 수
   },
   ROCKS: 150,                 // 도시 밖 사막 바위 수
+
+  // ── 집 ───────────────────────────────────────────────
+  HOUSE: {
+    floorChance: [0.3, 0.5, 0.2], // 단층 / 2층 / 3층 집이 나올 확률
+    minRoom: 110,                 // 방 한 변의 최소 길이
+  },
+
+  // ── 건물 안 사물 ──────────────────────────────────────
+  //  hp: 체력 (0 = 부서지지 않음) / boom: 부서질 때 폭발
+  //  loot: 부서질 때 경험치 결정을 떨어뜨릴 확률
+  OBJECTS: {
+    // 주택 - 거실
+    sofa:      { name: "소파",       hp: 24 },
+    armchair:  { name: "안락의자",   hp: 14 },
+    tv:        { name: "TV",         hp: 6 },
+    coffee:    { name: "거실 탁자",  hp: 12 },
+    bookshelf: { name: "책장",       hp: 28, loot: 0.2 },
+    plant:     { name: "화분",       hp: 4 },
+    // 주택 - 주방
+    fridge:    { name: "냉장고",     hp: 50, loot: 0.3 },
+    sink:      { name: "조리대",     hp: 0 },
+    stove:     { name: "가스레인지", hp: 0 },
+    cupboard:  { name: "찬장",       hp: 16, loot: 0.2 },
+    gas:       { name: "가스통",     hp: 6, boom: true },
+    table:     { name: "식탁",       hp: 16 },
+    chair:     { name: "의자",       hp: 5 },
+    // 주택 - 침실 / 욕실
+    bed:       { name: "침대",       hp: 30 },
+    wardrobe:  { name: "옷장",       hp: 30, loot: 0.35 },
+    desk:      { name: "책상",       hp: 16, loot: 0.15 },
+    nightstand:{ name: "협탁",       hp: 8, loot: 0.2 },
+    bathtub:   { name: "욕조",       hp: 0 },
+    toilet:    { name: "변기",       hp: 0 },
+    basin:     { name: "세면대",     hp: 0 },
+    // 가게
+    shelf:     { name: "진열대",     hp: 40, loot: 0.25 },
+    counter:   { name: "계산대",     hp: 0 },
+    crate:     { name: "나무 상자",  hp: 12, loot: 0.5 },
+    barrel:    { name: "드럼통",     hp: 10, boom: true },
+    cart:      { name: "카트",       hp: 10 },
+    rack:      { name: "옷걸이",     hp: 10 },
+    washer:    { name: "세탁기",     hp: 0 },
+    pc:        { name: "컴퓨터 책상", hp: 14 },
+    workbench: { name: "작업대",     hp: 0 },
+    gunrack:   { name: "총기 진열장", hp: 20, loot: 0.5 },
+    oven:      { name: "오븐",       hp: 0 },
+    machine:   { name: "커피 머신",  hp: 10 },
+    mirror:    { name: "거울 선반",  hp: 8 },
+    gym:       { name: "운동기구",   hp: 0 },
+    trash:     { name: "쓰레기통",   hp: 8 },
+    pump:      { name: "주유기",     hp: 0 },
+    // 구조물
+    wall:      { name: "벽",         hp: 0 },
+    rail:      { name: "난간",       hp: 0 },
+    ruin:      { name: "무너진 벽",  hp: 0 },
+  },
+  // 가스통·드럼통 폭발
+  OBJ_BLAST: { r: 105, dmgPlayer: 2, dmgEnemy: 40 },
   MAX_ENEMIES: 260,           // 동시에 존재할 수 있는 최대 좀비 수
   SPAWN_DIST_MIN: 820,        // 좀비가 플레이어로부터 이만큼 떨어진 곳에서 등장
   SPAWN_DIST_MAX: 980,

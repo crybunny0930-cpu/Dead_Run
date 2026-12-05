@@ -12,7 +12,9 @@ EFD.Render = (function () {
   const decals = [];  // 바닥 핏자국
   const texts = [];   // 피해 숫자
   const muzzle = {};  // 총구 화염
-  let flashRed = 0, flashWhite = 0;
+  let flashRed = 0, flashWhite = 0, floorFade = 0;
+  let curFl = 0;      // 지금 내가 있는 층 (0 = 1층)
+  const objFlash = {}; // 맞은 가구 번쩍임
   let localPid = "p1";
   let t = 0;
 
@@ -81,6 +83,15 @@ EFD.Render = (function () {
   function onEvent(e, state) {
     const me = state.players[localPid];
     const near = me ? Math.max(0, 1 - Math.hypot(e.x - me.x, e.y - me.y) / 900) : 0;
+    if (e.t === "floor") {
+      if (e.pid === localPid) floorFade = 0.45;
+      return;
+    }
+    // 다른 층에서 일어난 일은 안 보임 (폭발만 살짝 흔들림)
+    if (e.fl !== undefined && me && e.fl !== (me.fl || 0)) {
+      if (e.t === "explode") addShake(3 * near);
+      return;
+    }
     switch (e.t) {
       case "shot":
         muzzle[e.pid] = 0.05;
@@ -94,7 +105,7 @@ EFD.Render = (function () {
         break;
       case "kill":
         for (let i = 0; i < 10 + e.r / 2; i++) blood(e.x, e.y, 1);
-        decals.push({ x: e.x, y: e.y, r: e.r * (0.9 + Math.random() * 0.6), rot: Math.random() * 6.28, a: 0.55, c: e.type === "spitter" ? "70,120,60" : "90,20,18" });
+        decals.push({ x: e.x, y: e.y, fl: e.fl || 0, r: e.r * (0.9 + Math.random() * 0.6), rot: Math.random() * 6.28, a: 0.55, c: e.type === "spitter" ? "70,120,60" : "90,20,18" });
         if (decals.length > 260) decals.shift();
         break;
       case "explode":
@@ -105,7 +116,7 @@ EFD.Render = (function () {
           parts.push({ k: "fire", x: e.x, y: e.y, vx: Math.cos(a) * (60 + Math.random() * 260), vy: Math.sin(a) * (60 + Math.random() * 260), life: 0.4 + Math.random() * 0.3, max: 0.7, s: 4 + Math.random() * 8 });
         }
         if (e.big) {
-          decals.push({ x: e.x, y: e.y, r: e.r * 0.7, rot: 0, a: 0.4, c: "30,22,16" });
+          decals.push({ x: e.x, y: e.y, fl: e.fl || 0, r: e.r * 0.7, rot: 0, a: 0.4, c: "30,22,16" });
           addShake(10 * near);
         } else addShake(1.5 * near);
         break;
@@ -137,6 +148,21 @@ EFD.Render = (function () {
         addShake(8 * near + 2);
         parts.push({ k: "ring", x: e.x, y: e.y, r: 200, life: 0.6, max: 0.6, c: "255,60,60" });
         break;
+      case "objhit": {
+        objFlash[e.id] = 0.08;
+        const col = OBJ_COL[e.k] || "#8a7a6a";
+        for (let i = 0; i < 3; i++) chunk(e.x, e.y, col, 60 + Math.random() * 120, 3);
+        break;
+      }
+      case "smash": {
+        const col = OBJ_COL[e.k] || "#8a7a6a";
+        const n = Math.min(22, 8 + (e.w * e.h) / 260);
+        for (let i = 0; i < n; i++) chunk(e.x + (Math.random() - 0.5) * e.w, e.y + (Math.random() - 0.5) * e.h, col, 60 + Math.random() * 220, 3 + Math.random() * 5);
+        for (let i = 0; i < 5; i++) parts.push({ k: "smoke", x: e.x + (Math.random() - 0.5) * e.w, y: e.y + (Math.random() - 0.5) * e.h, life: 0.6, max: 0.6, s: 10 + Math.random() * 12 });
+        decals.push({ x: e.x, y: e.y, fl: e.fl || 0, r: Math.max(e.w, e.h) * 0.45, rot: Math.random() * 6.28, a: 0.35, c: "55,42,30" });
+        addShake(2.5 * near);
+        break;
+      }
       case "bossdie":
         addShake(16);
         flashWhite = 0.6;
@@ -148,6 +174,10 @@ EFD.Render = (function () {
   function blood(x, y, power) {
     const a = Math.random() * 6.28, sp = (40 + Math.random() * 160) * power;
     parts.push({ k: "dot", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.4 + Math.random() * 0.3, max: 0.7, s: 2 + Math.random() * 3, c: "#7a1712" });
+  }
+  function chunk(x, y, c, sp, s) {
+    const a = Math.random() * 6.28;
+    parts.push({ k: "chunk", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.5 + Math.random() * 0.4, max: 0.9, s, c, rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 14 });
   }
   function spark(x, y, a, sp, c, life) {
     parts.push({ k: "line", x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life, c });
@@ -195,62 +225,37 @@ EFD.Render = (function () {
     const rIn = (x, y, w, h) => x < cam.x + vw && x + w > cam.x - vw && y < cam.y + vh && y + h > cam.y - vh;
     drawTown(state, rIn);
 
-    for (const d of decals) {
-      if (!inView(d.x, d.y, d.r)) continue;
-      ctx.fillStyle = `rgba(${d.c},${d.a})`;
-      ctx.beginPath();
-      ctx.ellipse(d.x, d.y, d.r, d.r * 0.7, d.rot, 0, 6.28);
-      ctx.fill();
-    }
-
-    // 탈출 지점
-    const z = state.escape;
-    if (z) drawEscape(z);
-
-    // 경험치
-    for (const g of state.gems) {
-      if (!inView(g.x, g.y, 10)) continue;
-      const s = 4 + Math.min(4, g.v);
-      const bob = Math.sin(t * 5 + g.id) * 1.5;
-      ctx.fillStyle = "rgba(140,255,160,0.25)";
-      ctx.beginPath(); ctx.arc(g.x, g.y + bob, s + 4, 0, 6.28); ctx.fill();
-      ctx.fillStyle = g.v >= 5 ? "#ffd35a" : "#8dff9e";
-      ctx.beginPath();
-      ctx.moveTo(g.x, g.y - s + bob); ctx.lineTo(g.x + s * 0.7, g.y + bob); ctx.lineTo(g.x, g.y + s + bob); ctx.lineTo(g.x - s * 0.7, g.y + bob);
-      ctx.closePath(); ctx.fill();
-    }
-
-    // 그림자
-    ctx.fillStyle = "rgba(40,25,10,0.28)";
-    for (const e of state.enemies) if (inView(e.x, e.y, e.r)) { ctx.beginPath(); ctx.ellipse(e.x + 4, e.y + e.r * 0.6, e.r, e.r * 0.45, 0, 0, 6.28); ctx.fill(); }
-
-    // 장애물
-    for (const o of state.obstacles) if (inView(o.x, o.y, o.r * 1.4)) drawObstacle(o);
-    drawRects(state, rIn);
-
-    // 좀비
-    for (const e of state.enemies) if (inView(e.x, e.y, e.r + 20)) drawEnemy(e, state);
-
-    // 플레이어
-    for (const id in state.players) drawPlayer(state.players[id], id === localPid, dt);
-
-    // 총알
-    ctx.lineCap = "round";
-    for (const b of state.bullets) {
-      if (!inView(b.x, b.y, 30)) continue;
-      ctx.strokeStyle = b.crit ? "#ff7a5a" : "#ffe9a0";
-      ctx.lineWidth = b.crit ? 4 : 3;
-      ctx.beginPath(); ctx.moveTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    for (const b of state.ebullets) {
-      ctx.fillStyle = "rgba(140,230,90,0.35)";
-      ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 5, 0, 6.28); ctx.fill();
-      ctx.fillStyle = "#9cf06a";
-      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 6.28); ctx.fill();
-    }
-
-    drawParticles(dt);
+    curFl = me ? me.fl || 0 : 0;
+    // 1층(바깥 포함)
+    drawLayer(state, 0, rIn, inView, dt);
+    if (curFl === 0) drawParticles(dt);
     drawRoofs(state, rIn, dt);
+
+    // 2층 이상에 있으면: 바깥을 어둡게 하고 내 건물의 그 층만 그림
+    if (curFl > 0 && me) {
+      const b = state.buildings.find((q) => (q.floors || 1) > curFl && me.x > q.x && me.x < q.x + q.w && me.y > q.y && me.y < q.y + q.h);
+      ctx.fillStyle = "rgba(10,6,3,0.62)";
+      ctx.fillRect(cam.x - vw, cam.y - vh, vw * 2, vh * 2);
+      if (b) {
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillRect(b.x + 14, b.y + 16, b.w, b.h);
+        ctx.fillStyle = "#8b6c50";
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeStyle = "rgba(0,0,0,0.13)"; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = b.x + 18; x < b.x + b.w; x += 18) { ctx.moveTo(x, b.y); ctx.lineTo(x, b.y + b.h); }
+        ctx.stroke();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(b.x - 1, b.y - 1, b.w + 2, b.h + 2); ctx.clip();
+        drawLayer(state, curFl, rIn, inView, dt);
+        drawParticles(dt);
+        ctx.restore();
+        // 층 표시
+        ctx.font = "900 15px sans-serif"; ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(255,240,210,0.55)";
+        ctx.fillText(`${curFl + 1}층`, b.x + b.w / 2, b.y - 10);
+      } else drawParticles(dt);
+    }
     drawTexts(dt);
     ctx.restore();
 
@@ -262,9 +267,11 @@ EFD.Render = (function () {
     ctx.fillStyle = vg;
     ctx.fillRect(0, 0, W, H);
     if (flashRed > 0) { ctx.fillStyle = `rgba(180,20,10,${flashRed * 0.5})`; ctx.fillRect(0, 0, W, H); flashRed -= dt * 2; }
+    if (floorFade > 0) { ctx.fillStyle = `rgba(0,0,0,${floorFade})`; ctx.fillRect(0, 0, W, H); floorFade -= dt * 1.5; }
     if (flashWhite > 0) { ctx.fillStyle = `rgba(255,240,200,${flashWhite * 0.5})`; ctx.fillRect(0, 0, W, H); flashWhite -= dt * 2; }
 
     // 화면 밖 표시 (탈출 지점, 보스)
+    const z = state.escape;
     if (z) edgeArrow(z.x, z.y, "#7dffb0", "탈출");
     const boss = state.boss && state.enemies.find((e) => e.id === state.boss);
     if (boss) edgeArrow(boss.x, boss.y, "#ff4a3a", "알파");
@@ -366,51 +373,335 @@ EFD.Render = (function () {
     }
   }
 
-  // 벽·선반·가구
-  function drawRects(state, rIn) {
-    for (const r of state.rects) {
-      if (!rIn(r.x, r.y, r.w, r.h)) continue;
-      switch (r.k) {
-        case "wall":
-          ctx.fillStyle = "#3a2f28"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.fillStyle = "rgba(255,240,220,0.12)"; ctx.fillRect(r.x, r.y, r.w, Math.min(4, r.h));
-          break;
-        case "ruin":
-          ctx.fillStyle = "#6a584a"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(r.x + 3, r.y + r.h, r.w, 4);
-          break;
-        case "shelf":
-          ctx.fillStyle = "#6e5c48"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          for (let i = 0; i < (r.w > r.h ? r.w : r.h) / 14; i++) {
-            ctx.fillStyle = ["#c0392b", "#e2b13c", "#3d8fb5", "#7db55a", "#e8e0d0"][(i * 7 + (r.x | 0)) % 5];
-            if (r.h > r.w) ctx.fillRect(r.x + 4, r.y + 4 + i * 14, r.w - 8, 9);
-            else ctx.fillRect(r.x + 4 + i * 14, r.y + 4, 9, r.h - 8);
-          }
-          break;
-        case "fridge":
-          ctx.fillStyle = "#a8c8d4"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.strokeStyle = "#5f7f8a"; ctx.lineWidth = 2; ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
-          break;
-        case "counter":
-          ctx.fillStyle = "#6b4f38"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.fillStyle = "#2a2a2a"; ctx.fillRect(r.x + r.w - 20, r.y + 4, 14, 10);
-          break;
-        case "bed":
-          ctx.fillStyle = "#9b4d40"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.fillStyle = "#e8dcc8";
-          if (r.w > r.h) ctx.fillRect(r.x + 3, r.y + 3, 14, r.h - 6); else ctx.fillRect(r.x + 3, r.y + 3, r.w - 6, 14);
-          break;
-        case "table":
-          ctx.fillStyle = "#5e4128"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.fillStyle = "rgba(255,230,190,0.15)"; ctx.fillRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8);
-          break;
-        case "pump":
-          ctx.fillStyle = "#b8342a"; ctx.fillRect(r.x, r.y, r.w, r.h);
-          ctx.fillStyle = "#f0e6d0"; ctx.fillRect(r.x + 4, r.y + 5, r.w - 8, 8);
-          break;
-        default:
-          ctx.fillStyle = "#555"; ctx.fillRect(r.x, r.y, r.w, r.h);
+  // ── 한 층의 물건과 캐릭터 ──────────────────────────────
+  function drawLayer(state, fl, rIn, inView, dt) {
+    for (const d of state.decos || []) if ((d.fl || 0) === fl && rIn(d.x, d.y, d.w, d.h)) drawRug(d);
+    for (const d of decals) {
+      if ((d.fl || 0) !== fl || !inView(d.x, d.y, d.r)) continue;
+      ctx.fillStyle = `rgba(${d.c},${d.a})`;
+      ctx.beginPath();
+      ctx.ellipse(d.x, d.y, d.r, d.r * 0.7, d.rot, 0, 6.28);
+      ctx.fill();
+    }
+    if (fl === 0 && state.escape) drawEscape(state.escape);
+    drawStairs(state, fl, rIn);
+
+    // 경험치
+    for (const g of state.gems) {
+      if ((g.fl || 0) !== fl || !inView(g.x, g.y, 10)) continue;
+      const s = 4 + Math.min(4, g.v);
+      const bob = Math.sin(t * 5 + g.id) * 1.5;
+      ctx.fillStyle = "rgba(140,255,160,0.25)";
+      ctx.beginPath(); ctx.arc(g.x, g.y + bob, s + 4, 0, 6.28); ctx.fill();
+      ctx.fillStyle = g.v >= 5 ? "#ffd35a" : "#8dff9e";
+      ctx.beginPath();
+      ctx.moveTo(g.x, g.y - s + bob); ctx.lineTo(g.x + s * 0.7, g.y + bob); ctx.lineTo(g.x, g.y + s + bob); ctx.lineTo(g.x - s * 0.7, g.y + bob);
+      ctx.closePath(); ctx.fill();
+    }
+
+    // 그림자
+    ctx.fillStyle = "rgba(40,25,10,0.28)";
+    for (const e of state.enemies) if ((e.fl || 0) === fl && inView(e.x, e.y, e.r)) { ctx.beginPath(); ctx.ellipse(e.x + 4, e.y + e.r * 0.6, e.r, e.r * 0.45, 0, 0, 6.28); ctx.fill(); }
+
+    if (fl === 0) for (const o of state.obstacles) if (inView(o.x, o.y, o.r * 1.4)) drawObstacle(o);
+    drawRects(state, rIn, fl, dt);
+
+    for (const e of state.enemies) if ((e.fl || 0) === fl && inView(e.x, e.y, e.r + 20)) drawEnemy(e, state);
+    for (const id in state.players) { const p = state.players[id]; if ((p.fl || 0) === fl) drawPlayer(p, id === localPid, dt); }
+
+    // 총알
+    ctx.lineCap = "round";
+    for (const b of state.bullets) {
+      if ((b.fl || 0) !== fl || !inView(b.x, b.y, 30)) continue;
+      ctx.strokeStyle = b.crit ? "#ff7a5a" : "#ffe9a0";
+      ctx.lineWidth = b.crit ? 4 : 3;
+      ctx.beginPath(); ctx.moveTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    for (const b of state.ebullets) {
+      if ((b.fl || 0) !== fl) continue;
+      ctx.fillStyle = "rgba(140,230,90,0.35)";
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 5, 0, 6.28); ctx.fill();
+      ctx.fillStyle = "#9cf06a";
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 6.28); ctx.fill();
+    }
+  }
+
+  const RUG_COL = [["#7a3e3a", "#c9a46a"], ["#3e5a7a", "#d8c9a0"], ["#5a6b3e", "#e0d2a8"], ["#6b4a6b", "#d9b8a0"]];
+  function drawRug(d) {
+    const c = RUG_COL[d.c % RUG_COL.length];
+    ctx.fillStyle = c[0]; ctx.fillRect(d.x, d.y, d.w, d.h);
+    ctx.strokeStyle = c[1]; ctx.lineWidth = 3;
+    ctx.strokeRect(d.x + 6, d.y + 6, d.w - 12, d.h - 12);
+    ctx.globalAlpha = 0.25; ctx.strokeRect(d.x + 14, d.y + 14, d.w - 28, d.h - 28); ctx.globalAlpha = 1;
+  }
+
+  // 계단: 아래층에서는 올라가는 계단(▲), 위층에서는 내려가는 구멍(▼)
+  function drawStairs(state, fl, rIn) {
+    for (const st of state.stairs || []) {
+      const up = st.fl === fl, down = st.fl + 1 === fl;
+      if ((!up && !down) || !rIn(st.x, st.y, st.w, st.h)) continue;
+      const n = 8, sh = st.h / n;
+      for (let i = 0; i < n; i++) {
+        // up: 북쪽(위)일수록 밝음 = 높음 / down: 남쪽(아래)일수록 어두움 = 깊음
+        const k = up ? 1 - i / n : i / n;
+        const v = up ? Math.round(120 + 90 * k) : Math.round(110 - 85 * k);
+        ctx.fillStyle = `rgb(${v},${Math.round(v * 0.86)},${Math.round(v * 0.7)})`;
+        ctx.fillRect(st.x, st.y + i * sh, st.w, sh);
+        ctx.fillStyle = "rgba(0,0,0,0.3)";
+        ctx.fillRect(st.x, st.y + i * sh + sh - 2, st.w, 2);
       }
+      ctx.font = "900 18px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const a = 0.65 + Math.sin(t * 4) * 0.25;
+      ctx.fillStyle = `rgba(255,235,170,${a})`;
+      ctx.fillText(up ? "▲" : "▼", st.x + st.w / 2, st.y + st.h / 2 - 8);
+      ctx.font = "800 11px sans-serif";
+      ctx.fillText(up ? `${st.fl + 2}층` : `${st.fl + 1}층`, st.x + st.w / 2, st.y + st.h / 2 + 12);
+      ctx.textBaseline = "alphabetic";
+    }
+  }
+
+  // 가구 색 (부서질 때 파편 색으로도 씀)
+  const OBJ_COL = {
+    sofa: "#6b4a7a", armchair: "#6b4a7a", tv: "#1d1d22", coffee: "#7a5233", bookshelf: "#5a3d26", plant: "#4f8a3a",
+    fridge: "#a8c8d4", sink: "#9aa3a8", stove: "#3a3a3a", cupboard: "#8a6440", gas: "#c0392b", table: "#5e4128", chair: "#7a5233",
+    bed: "#9b4d40", wardrobe: "#6a4a30", desk: "#8a6a48", nightstand: "#7a5233", bathtub: "#e8eef0", toilet: "#eef2f2", basin: "#e8eef0",
+    shelf: "#6e5c48", counter: "#6b4f38", crate: "#9a7040", barrel: "#b5402f", cart: "#9aa0a6", rack: "#777", washer: "#e6e8ea",
+    pc: "#4a4a52", workbench: "#6e5a40", gunrack: "#3a2e24", oven: "#555", machine: "#2a2a2a", mirror: "#8fb8c8", gym: "#333",
+    trash: "#3d6b45", pump: "#b8342a", wall: "#3a2f28", rail: "#4a3a2e", ruin: "#6a584a",
+  };
+  const SOFA_COL = ["#6b4a7a", "#4a6b7a", "#7a5a3a", "#3e6b55"];
+  const BOOKS = ["#c0392b", "#e2b13c", "#3d8fb5", "#7db55a", "#e8e0d0", "#8e5ab5"];
+
+  function drawRects(state, rIn, fl, dt) {
+    for (const r of state.rects) {
+      if (r.dead || (r.fl || 0) !== fl || !rIn(r.x, r.y, r.w, r.h)) continue;
+      drawObj(r);
+      if (r.mhp && r.hp < r.mhp) drawCracks(r);
+      const f = objFlash[r.id];
+      if (f > 0) {
+        ctx.fillStyle = `rgba(255,250,235,${Math.min(0.7, f * 9)})`;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        objFlash[r.id] = f - dt;
+      }
+    }
+  }
+
+  function drawCracks(r) {
+    const k = 1 - r.hp / r.mhp;
+    ctx.strokeStyle = `rgba(20,12,6,${0.25 + k * 0.6})`; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let sd = r.id * 7919 + 1;
+    const rn = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+    const lines = 1 + Math.floor(k * 4);
+    for (let i = 0; i < lines; i++) {
+      let x = r.x + rn() * r.w, y = r.y + rn() * r.h;
+      ctx.moveTo(x, y);
+      for (let j = 0; j < 3; j++) {
+        x = Math.max(r.x, Math.min(r.x + r.w, x + (rn() - 0.5) * r.w * 0.6));
+        y = Math.max(r.y, Math.min(r.y + r.h, y + (rn() - 0.5) * r.h * 0.6));
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+
+  function box(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
+  function circ(x, y, r, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.28); ctx.fill(); }
+
+  function drawObj(r) {
+    const { x, y, w, h } = r, hor = w >= h, L = hor ? w : h, cx = x + w / 2, cy = y + h / 2, m = Math.min(w, h);
+    const col = OBJ_COL[r.k] || "#555";
+    // 긴 쪽을 따라 i번째 칸 (0..n-1)
+    const seg = (i, n, pad, fn) => {
+      const s = (L - pad * 2) / n;
+      if (hor) fn(x + pad + i * s, y + pad, s, h - pad * 2); else fn(x + pad, y + pad + i * s, w - pad * 2, s);
+    };
+    switch (r.k) {
+      case "wall":
+        box(x, y, w, h, col);
+        box(x, y, w, Math.min(4, h), "rgba(255,240,220,0.12)");
+        break;
+      case "rail":
+        box(x, y, w, h, col);
+        box(x + 1, y + 1, w - 2, h - 2, "#8a6a4a");
+        break;
+      case "ruin":
+        box(x, y, w, h, col);
+        box(x + 3, y + h, w, 4, "rgba(0,0,0,0.25)");
+        break;
+      case "shelf": case "bookshelf": {
+        box(x, y, w, h, col);
+        const n = Math.max(1, Math.floor(L / (r.k === "shelf" ? 14 : 8)));
+        for (let i = 0; i < n; i++) seg(i, n, 3, (a, b, c, d) => box(a + 1, b, Math.max(2, c - 2), d, BOOKS[(i * 7 + (r.id | 0)) % BOOKS.length]));
+        break;
+      }
+      case "fridge":
+        box(x, y, w, h, col);
+        ctx.strokeStyle = "#5f7f8a"; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+        box(hor ? cx - 1 : x + 3, hor ? y + 3 : cy - 1, hor ? 2 : w - 6, hor ? h - 6 : 2, "#5f7f8a");
+        break;
+      case "counter":
+        box(x, y, w, h, col);
+        box(x + 3, y + 3, w - 6, h - 6, "#8a6a4a");
+        box(hor ? x + w - 20 : x + 4, hor ? y + 4 : y + h - 20, 14, 10, "#2a2a2a");
+        break;
+      case "bed": {
+        box(x, y, w, h, "#e8dcc8");
+        const blank = ["#9b4d40", "#3e6b8a", "#6b8a3e", "#8a6b3e"][r.id % 4];
+        if (hor) { box(x + 18, y, w - 18, h, blank); box(x + 3, y + 3, 13, h - 6, "#fff8ea"); }
+        else { box(x, y + 18, w, h - 18, blank); box(x + 3, y + 3, w - 6, 13, "#fff8ea"); }
+        ctx.strokeStyle = "rgba(0,0,0,0.2)"; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        break;
+      }
+      case "table": case "coffee":
+        box(x, y, w, h, col);
+        box(x + 4, y + 4, w - 8, h - 8, "rgba(255,230,190,0.15)");
+        if (r.k === "table") circ(cx, cy, Math.min(6, m / 5), "rgba(240,240,230,0.7)");
+        break;
+      case "chair":
+        box(x + 1, y + 1, w - 2, h - 2, col);
+        box(x + 4, y + 4, w - 8, h - 8, "#9a7048");
+        break;
+      case "sofa": case "armchair": {
+        const c = SOFA_COL[r.id % SOFA_COL.length];
+        box(x, y, w, h, shade(c, -25));
+        const n = r.k === "sofa" ? 3 : 1;
+        for (let i = 0; i < n; i++) seg(i, n, 5, (a, b, cc, d) => box(a + 1, b + 1, cc - 2, d - 2, c));
+        break;
+      }
+      case "tv":
+        box(x, y, w, h, col);
+        box(x + 3, y + 3, w - 6, h - 6, "#2c4656");
+        box(x + 5, y + 4, (w - 10) * 0.3, 2, "rgba(255,255,255,0.25)");
+        break;
+      case "plant":
+        circ(cx, cy, m / 2 - 1, "#9a5a3a");
+        circ(cx - 3, cy - 2, m / 3, "#4f8a3a"); circ(cx + 3, cy + 1, m / 3.2, "#5fa046"); circ(cx, cy + 3, m / 3.5, "#3f7a30");
+        break;
+      case "sink":
+        box(x, y, w, h, col);
+        seg(0, 2, 4, (a, b, c, d) => { ctx.fillStyle = "#cdd8de"; roundRect(a + 2, b + 1, c - 4, d - 2, 4); ctx.fill(); });
+        seg(1, 2, 4, (a, b, c, d) => box(a + 2, b + 1, c - 4, d - 2, "#b8c0c4"));
+        break;
+      case "stove": {
+        box(x, y, w, h, col);
+        const rr = m / 5;
+        for (const [ox, oy] of [[0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7]]) {
+          ctx.strokeStyle = "#777"; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(x + w * ox, y + h * oy, rr, 0, 6.28); ctx.stroke();
+        }
+        break;
+      }
+      case "cupboard": case "wardrobe": {
+        box(x, y, w, h, col);
+        const n = r.k === "wardrobe" ? 2 : 3;
+        for (let i = 0; i < n; i++) seg(i, n, 2, (a, b, c, d) => {
+          box(a + 1, b + 1, c - 2, d - 2, shade(col, 12));
+          circ(a + c / 2, b + d / 2, 1.8, "#d8b070");
+        });
+        break;
+      }
+      case "gas": case "barrel":
+        circ(cx, cy, m / 2, col);
+        ctx.strokeStyle = r.k === "gas" ? "#f3e6d0" : "#6a2018"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(cx, cy, m / 2 - 4, 0, 6.28); ctx.stroke();
+        // 폭발물 표시
+        ctx.fillStyle = "#ffd23a"; ctx.font = `900 ${Math.round(m * 0.5)}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText("!", cx, cy + 1); ctx.textBaseline = "alphabetic";
+        break;
+      case "desk":
+        box(x, y, w, h, col);
+        box(x + w * 0.15, y + h * 0.2, Math.min(16, w * 0.3), Math.min(12, h * 0.4), "#f0ead8");
+        circ(x + w * 0.78, y + h * 0.35, 4, "#ffe08a");
+        break;
+      case "nightstand":
+        box(x, y, w, h, col);
+        circ(cx, cy, m / 4, "#ffe08a");
+        break;
+      case "bathtub":
+        ctx.fillStyle = col; roundRect(x, y, w, h, 8); ctx.fill();
+        ctx.fillStyle = "#bcd8e4"; roundRect(x + 4, y + 4, w - 8, h - 8, 7); ctx.fill();
+        break;
+      case "toilet":
+        box(hor ? x : x, hor ? y : y, hor ? w * 0.3 : w, hor ? h : h * 0.3, "#d8dede");
+        ctx.fillStyle = col; ctx.beginPath();
+        if (hor) ctx.ellipse(x + w * 0.62, cy, w * 0.36, h * 0.42, 0, 0, 6.28); else ctx.ellipse(cx, y + h * 0.62, w * 0.42, h * 0.36, 0, 0, 6.28);
+        ctx.fill();
+        break;
+      case "basin":
+        box(x, y, w, h, col);
+        ctx.fillStyle = "#bcd8e4"; ctx.beginPath(); ctx.ellipse(cx, cy, w * 0.32, h * 0.3, 0, 0, 6.28); ctx.fill();
+        break;
+      case "crate":
+        box(x, y, w, h, col);
+        ctx.strokeStyle = "#6a4a28"; ctx.lineWidth = 3;
+        ctx.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+        ctx.beginPath(); ctx.moveTo(x + 2, y + 2); ctx.lineTo(x + w - 2, y + h - 2); ctx.moveTo(x + w - 2, y + 2); ctx.lineTo(x + 2, y + h - 2); ctx.stroke();
+        break;
+      case "cart":
+        ctx.strokeStyle = col; ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+        ctx.beginPath();
+        for (let i = 1; i < 4; i++) { ctx.moveTo(x + (w * i) / 4, y + 1); ctx.lineTo(x + (w * i) / 4, y + h - 1); }
+        for (let i = 1; i < 5; i++) { ctx.moveTo(x + 1, y + (h * i) / 5); ctx.lineTo(x + w - 1, y + (h * i) / 5); }
+        ctx.stroke();
+        break;
+      case "rack": {
+        const n = Math.max(2, Math.floor(L / 8));
+        for (let i = 0; i < n; i++) seg(i, n, 1, (a, b, c, d) => box(a, b, Math.max(2, c - 1), d, BOOKS[(i * 5 + r.id) % BOOKS.length]));
+        box(hor ? x : cx - 1, hor ? cy - 1 : y, hor ? w : 2, hor ? 2 : h, "#888");
+        break;
+      }
+      case "washer":
+        box(x, y, w, h, col);
+        circ(cx, cy, m * 0.32, "#7a8a96"); circ(cx, cy, m * 0.24, "#a8c4d4");
+        break;
+      case "pc":
+        box(x, y, w, h, col);
+        seg(0, 2, 3, (a, b, c, d) => { box(a + 3, b + 2, c - 6, d - 4, "#15181c"); box(a + 5, b + 4, c - 10, d - 8, "#3a7ab5"); });
+        seg(1, 2, 3, (a, b, c, d) => { box(a + 3, b + 2, c - 6, d - 4, "#15181c"); box(a + 5, b + 4, c - 10, d - 8, "#3a7ab5"); });
+        break;
+      case "workbench":
+        box(x, y, w, h, col);
+        box(x + w * 0.2, y + h * 0.3, Math.max(4, w * 0.25), Math.max(3, h * 0.15), "#9aa0a6");
+        circ(x + w * 0.72, y + h * 0.6, m / 6, "#c0392b");
+        break;
+      case "gunrack": {
+        box(x, y, w, h, col);
+        const n = Math.max(2, Math.floor(L / 12));
+        for (let i = 0; i < n; i++) seg(i, n, 3, (a, b, c, d) => box(hor ? a + c / 2 - 1.5 : a, hor ? b : b + d / 2 - 1.5, hor ? 3 : c, hor ? d : 3, "#1a1a1a"));
+        break;
+      }
+      case "oven":
+        box(x, y, w, h, col);
+        box(x + 5, y + 5, w - 10, h - 10, "#2a1a12");
+        box(x + 8, y + 8, w - 16, h - 16, "rgba(255,130,40,0.55)");
+        break;
+      case "machine":
+        box(x, y, w, h, col);
+        box(x + 4, y + 4, w - 8, (h - 8) / 2, "#b8bec4");
+        circ(cx, y + h * 0.72, 3, "#5a3a20");
+        break;
+      case "mirror":
+        box(x, y, w, h, "#6a5a4a");
+        box(x + 3, y + 3, w - 6, h - 6, col);
+        box(x + 5, y + 4, (w - 10) * 0.35, 2, "rgba(255,255,255,0.5)");
+        break;
+      case "gym":
+        box(hor ? x + 8 : cx - m * 0.2, hor ? cy - m * 0.2 : y + 8, hor ? w - 16 : m * 0.4, hor ? m * 0.4 : h - 16, col);
+        box(hor ? x : x, hor ? y : y, hor ? 8 : w, hor ? h : 8, "#777");
+        box(hor ? x + w - 8 : x, hor ? y : y + h - 8, hor ? 8 : w, hor ? h : 8, "#777");
+        break;
+      case "trash":
+        box(x, y, w, h, col);
+        box(x, y, w, 4, "#2a4a30");
+        break;
+      case "pump":
+        box(x, y, w, h, col);
+        box(x + 4, y + 5, w - 8, 8, "#f0e6d0");
+        break;
+      default:
+        box(x, y, w, h, col);
     }
   }
 
@@ -842,7 +1133,7 @@ EFD.Render = (function () {
           ctx.fillStyle = p.c; ctx.globalAlpha = Math.min(1, k * 1.5);
           ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, 6.28); ctx.fill();
           ctx.globalAlpha = 1;
-          if (p.life < dt * 1.5 && decals.length < 400 && Math.random() < 0.3) decals.push({ x: p.x, y: p.y, r: p.s * 1.5, rot: 0, a: 0.35, c: "100,20,15" });
+          if (p.life < dt * 1.5 && decals.length < 400 && Math.random() < 0.3) decals.push({ x: p.x, y: p.y, fl: curFl, r: p.s * 1.5, rot: 0, a: 0.35, c: "100,20,15" });
           break;
         case "line":
           ctx.strokeStyle = p.c; ctx.globalAlpha = k; ctx.lineWidth = 2;
@@ -858,6 +1149,17 @@ EFD.Render = (function () {
         case "ring":
           ctx.strokeStyle = `rgba(${p.c || "255,190,90"},${k})`; ctx.lineWidth = 4 * k + 1;
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (1 - k * 0.7), 0, 6.28); ctx.stroke();
+          break;
+        case "chunk":
+          p.rot += p.vr * dt;
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.globalAlpha = Math.min(1, k * 2); ctx.fillStyle = p.c;
+          ctx.fillRect(-p.s / 2, -p.s / 2, p.s, p.s * 0.7);
+          ctx.restore(); ctx.globalAlpha = 1;
+          break;
+        case "smoke":
+          ctx.fillStyle = `rgba(180,165,140,${k * 0.35})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y - (1 - k) * 14, p.s * (1.4 - k * 0.6), 0, 6.28); ctx.fill();
           break;
         case "flash":
           ctx.fillStyle = `rgba(255,230,160,${k * 0.6})`;
@@ -904,6 +1206,8 @@ EFD.Render = (function () {
 
   function reset(state) {
     parts.length = 0; decals.length = 0; texts.length = 0;
+    for (const k in objFlash) delete objFlash[k];
+    floorFade = 0;
     flashRed = flashWhite = 0; cam.shake = 0;
     const me = state && state.players[localPid];
     if (me) { cam.x = me.x; cam.y = me.y; }

@@ -99,7 +99,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     const maxHp = P.maxHp + (m.m_hp || 0);
     const p = {
       id: info.id, name: info.name || info.id,
-      x, y, r: P.radius, a: 0,
+      x, y, r: P.radius, a: 0, fl: 0,
       hp: maxHp, maxHp, alive: true,
       iframe: 0, hurt: 0,
       dashT: 0, dashCd: 0, ddx: 0, ddy: 0,
@@ -202,18 +202,21 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
 
   // ── 충돌 보조 (실제 계산은 world.js) ─────────────────────
   const pushOutObstacles = (s, o) => EFD.World.pushOut(s, o);
-  const hitsObstacle = (s, x, y, r) => EFD.World.blocked(s, x, y, r);
+  const hitsObstacle = (s, x, y, r, fl) => EFD.World.blocked(s, x, y, r, fl || 0);
   function livingPlayers(s) {
     const out = [];
     for (const id in s.players) if (s.players[id].alive) out.push(s.players[id]);
     return out;
   }
-  function nearestPlayer(s, x, y) {
+  // fl: 찾는 쪽의 층. strict면 같은 층만, 아니면 다른 층은 멀리 있는 것으로 침
+  function nearestPlayer(s, x, y, fl, strict) {
     let best = null, bd = Infinity;
     for (const id in s.players) {
       const p = s.players[id];
       if (!p.alive) continue;
-      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+      const same = (p.fl || 0) === (fl || 0);
+      if (strict && !same) continue;
+      const d = (p.x - x) ** 2 + (p.y - y) ** 2 + (same ? 0 : 160000);
       if (d < bd) { bd = d; best = p; }
     }
     return best;
@@ -300,6 +303,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     }
     p.x += vx * DT; p.y += vy * DT;
     pushOutObstacles(s, p);
+    if (EFD.World.stairs(s, p)) ev(s, { t: "floor", pid: p.id, fl: p.fl, x: p.x, y: p.y });
 
     // 재장전
     if (p.reloadT > 0) {
@@ -334,7 +338,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     for (let i = 0; i < n; i++) {
       const a = p.a + (n > 1 ? -arc / 2 + (arc * i) / (n - 1) : 0) + (rnd(s) - 0.5) * 2 * st.spread;
       s.bullets.push({
-        id: s.nextId++, owner: p.id,
+        id: s.nextId++, owner: p.id, fl: p.fl || 0,
         x: mx, y: my, vx: Math.cos(a) * st.bulletSpeed, vy: Math.sin(a) * st.bulletSpeed,
         dmg: st.dmg, crit: rnd(s) < st.crit, pierce: st.pierce,
         life: st.range / st.bulletSpeed, exp: st.explosive, kb: st.knockback, hit: [],
@@ -352,7 +356,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     const dx = p.x - sx, dy = p.y - sy, d = Math.hypot(dx, dy) || 1;
     p.x += (dx / d) * 18; p.y += (dy / d) * 18;
     pushOutObstacles(s, p);
-    ev(s, { t: "phurt", pid: p.id, x: p.x, y: p.y, dmg });
+    ev(s, { t: "phurt", pid: p.id, x: p.x, y: p.y, fl: p.fl || 0, dmg });
     if (p.hp <= 0) {
       p.hp = 0; p.alive = false;
       ev(s, { t: "pdie", pid: p.id, x: p.x, y: p.y });
@@ -414,7 +418,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     if (boss) { s.boss = boss.id; ev(s, { t: "boss", x: boss.x, y: boss.y }); }
   }
 
-  function spawnEnemy(s, type, atX, atY) {
+  function spawnEnemy(s, type, atX, atY, atFl) {
     if (s.enemies.length >= C.MAX_ENEMIES && type !== "alpha") return null;
     const cfg = C.ENEMIES[type];
     let x = atX, y = atY;
@@ -435,7 +439,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     const hpMul = (1 + C.HP_SCALE_PER_WAVE * s.wave) * (1 + 0.5 * (nP - 1));
     const hp = Math.round(cfg.hp * (cfg.boss ? 1 + 0.5 * (nP - 1) : hpMul));
     const e = {
-      id: s.nextId++, type, x, y, r: cfg.r,
+      id: s.nextId++, type, x, y, r: cfg.r, fl: atFl || 0,
       hp, maxHp: hp, kx: 0, ky: 0, flash: 0, dead: false,
       st: "walk", t: 0, cd: cfg.shootCd ? rrange(s, 0.5, cfg.shootCd) : cfg.chargeCd || 0,
       dx: 0, dy: 0, fuse: 0, sumT: 8,
@@ -449,7 +453,8 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   function updateEnemy(s, e) {
     const cfg = C.ENEMIES[e.type];
     e.flash = Math.max(0, e.flash - DT);
-    const p = nearestPlayer(s, e.x, e.y);
+    const p = nearestPlayer(s, e.x, e.y, e.fl, false);
+    const same = p && (p.fl || 0) === (e.fl || 0);
     let mvx = 0, mvy = 0;
     if (p) {
       const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
@@ -465,7 +470,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
             if (e.fuse <= 0) { killEnemy(s, e, null); return; }
           } else {
             mvx = wx * e.spd; mvy = wy * e.spd;
-            if (d < cfg.triggerDist + p.r) { e.fuse = cfg.fuse; ev(s, { t: "fuse", x: e.x, y: e.y }); }
+            if (same && d < cfg.triggerDist + p.r) { e.fuse = cfg.fuse; ev(s, { t: "fuse", x: e.x, y: e.y }); }
           }
           break;
         case "spitter": {
@@ -476,7 +481,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
           e.cd -= DT;
           if (e.cd <= 0 && d < cfg.keepDist + 260) {
             e.cd = cfg.shootCd * rrange(s, 0.8, 1.2);
-            s.ebullets.push({ id: s.nextId++, x: e.x + ux * e.r, y: e.y + uy * e.r, vx: ux * cfg.projSpeed, vy: uy * cfg.projSpeed, r: cfg.projR, life: 3, dmg: 1 });
+            s.ebullets.push({ id: s.nextId++, fl: e.fl || 0, x: e.x + ux * e.r, y: e.y + uy * e.r, vx: ux * cfg.projSpeed, vy: uy * cfg.projSpeed, r: cfg.projR, life: 3, dmg: 1 });
             ev(s, { t: "spit", x: e.x, y: e.y });
           }
           break;
@@ -492,7 +497,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
               for (let i = 0; i < 5; i++) {
                 const a = (i / 5) * TAU;
                 const sx = clamp(e.x + Math.cos(a) * 70, 20, C.WORLD_W - 20), sy = clamp(e.y + Math.sin(a) * 70, 20, C.WORLD_H - 20);
-                if (!hitsObstacle(s, sx, sy, 12)) spawnEnemy(s, "runner", sx, sy);
+                if (!hitsObstacle(s, sx, sy, 12, e.fl)) spawnEnemy(s, "runner", sx, sy, e.fl);
               }
               ev(s, { t: "summon", x: e.x, y: e.y });
             }
@@ -503,6 +508,8 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
           } else if (e.st === "charge") {
             e.t -= DT;
             mvx = e.dx * cfg.chargeSpeed; mvy = e.dy * cfg.chargeSpeed;
+            // 돌진하면서 가구를 박살냄
+            EFD.World.rectsNear(s, e.x + e.dx * 20, e.y + e.dy * 20, e.r + 6, e.fl, (q) => { if (q.hp) damageObject(s, q, 999, null); });
             if (e.t <= 0) { e.st = "walk"; e.cd = cfg.chargeCd; }
           }
           break;
@@ -516,9 +523,10 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     e.x += (mvx + e.kx) * DT;
     e.y += (mvy + e.ky) * DT;
     pushOutObstacles(s, e);
+    EFD.World.stairs(s, e);
 
-    // 접촉 피해 (폭탄 좀비는 폭발로만 피해)
-    if (p && e.type !== "bomber") {
+    // 접촉 피해 (폭탄 좀비는 폭발로만 피해, 같은 층만)
+    if (p && (p.fl || 0) === (e.fl || 0) && e.type !== "bomber") {
       const m = e.r + p.r - 2;
       if ((p.x - e.x) ** 2 + (p.y - e.y) ** 2 < m * m) hurtPlayer(s, p, cfg.dmg, e.x, e.y);
     }
@@ -528,7 +536,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     for (const e of s.enemies) {
       if (e.dead) continue;
       forNear(e.x, e.y, e.r + 44, (o) => {
-        if (o.id <= e.id || o.dead) return;
+        if (o.id <= e.id || o.dead || (o.fl || 0) !== (e.fl || 0)) return;
         const dx = o.x - e.x, dy = o.y - e.y, m = e.r + o.r;
         const d2 = dx * dx + dy * dy;
         if (d2 >= m * m || d2 === 0) return;
@@ -548,7 +556,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     e.flash = 0.08;
     const k = kb * (1 - cfg.kbRes);
     e.kx += nx * k; e.ky += ny * k;
-    ev(s, { t: "hit", x: e.x, y: e.y, dmg: Math.round(dmg * 10) / 10, crit: !!crit, boss: !!cfg.boss });
+    ev(s, { t: "hit", x: e.x, y: e.y, fl: e.fl || 0, dmg: Math.round(dmg * 10) / 10, crit: !!crit, boss: !!cfg.boss });
     if (e.hp <= 0) killEnemy(s, e, pid);
   }
 
@@ -558,7 +566,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     const cfg = C.ENEMIES[e.type];
     if (pid && s.players[pid]) s.players[pid].kills++;
     s.scrap += cfg.scrap;
-    ev(s, { t: "kill", x: e.x, y: e.y, type: e.type, r: e.r });
+    ev(s, { t: "kill", x: e.x, y: e.y, fl: e.fl || 0, type: e.type, r: e.r });
     // 경험치 떨어뜨리기
     let xp = cfg.xp;
     const pieces = Math.min(xp, cfg.boss ? 12 : 3);
@@ -566,14 +574,14 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       const v = Math.ceil(xp / (pieces - i));
       xp -= v;
       const a = rnd(s) * TAU, d = pieces > 1 ? rrange(s, 4, e.r) : 0;
-      s.gems.push({ id: s.nextId++, x: e.x + Math.cos(a) * d, y: e.y + Math.sin(a) * d, v, pull: false });
+      s.gems.push({ id: s.nextId++, x: e.x + Math.cos(a) * d, y: e.y + Math.sin(a) * d, v, pull: false, fl: e.fl || 0 });
     }
     if (s.gems.length > 400) {
       const g = s.gems.shift();
       s.gems[s.gems.length - 1].v += g.v;
     }
     if (e.type === "bomber") {
-      explode(s, e.x, e.y, cfg.blastR, cfg.dmg, cfg.blastDmgEnemy, null);
+      explode(s, e.x, e.y, cfg.blastR, cfg.dmg, cfg.blastDmgEnemy, null, e.fl || 0);
     }
     if (cfg.boss) {
       s.bossKilled = true;
@@ -582,22 +590,39 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     }
   }
 
-  function explode(s, x, y, R, dmgPlayer, dmgEnemy, pid) {
-    ev(s, { t: "explode", x, y, r: R, big: dmgPlayer > 0 });
+  function explode(s, x, y, R, dmgPlayer, dmgEnemy, pid, fl) {
+    fl = fl || 0;
+    ev(s, { t: "explode", x, y, r: R, big: dmgPlayer > 0, fl });
     if (dmgPlayer > 0) {
       for (const id in s.players) {
         const p = s.players[id];
-        if (p.alive && Math.hypot(p.x - x, p.y - y) < R + p.r) hurtPlayer(s, p, dmgPlayer, x, y);
+        if (p.alive && (p.fl || 0) === fl && Math.hypot(p.x - x, p.y - y) < R + p.r) hurtPlayer(s, p, dmgPlayer, x, y);
       }
     }
     const hits = [];
     forNear(x, y, R + 50, (e) => {
-      if (!e.dead && Math.hypot(e.x - x, e.y - y) < R + e.r) hits.push(e);
+      if (!e.dead && (e.fl || 0) === fl && Math.hypot(e.x - x, e.y - y) < R + e.r) hits.push(e);
     });
     for (const e of hits) {
       const dx = e.x - x, dy = e.y - y, d = Math.hypot(dx, dy) || 1;
       damageEnemy(s, e, dmgEnemy, dx / d, dy / d, 260, pid, false);
     }
+    // 주변 가구도 부서짐 (가스통·드럼통은 연쇄 폭발)
+    EFD.World.rectsNear(s, x, y, R, fl, (q) => { if (q.hp && !q.dead) damageObject(s, q, Math.max(dmgEnemy, 12), pid); });
+  }
+
+  // ── 부서지는 사물 ──────────────────────────────────────
+  function damageObject(s, q, dmg, pid) {
+    if (q.dead || !q.hp) return;
+    q.hp -= dmg;
+    const cx = q.x + q.w / 2, cy = q.y + q.h / 2, fl = q.fl || 0;
+    ev(s, { t: "objhit", id: q.id, k: q.k, x: cx, y: cy, fl });
+    if (q.hp > 0) return;
+    EFD.World.destroyRect(s, q);
+    const o = C.OBJECTS[q.k] || {};
+    ev(s, { t: "smash", id: q.id, k: q.k, x: cx, y: cy, w: q.w, h: q.h, fl, boom: !!o.boom });
+    if (o.loot && rnd(s) < o.loot) s.gems.push({ id: s.nextId++, x: cx, y: cy, v: rnd(s) < 0.3 ? 2 : 1, pull: false, fl });
+    if (o.boom) { const B = C.OBJ_BLAST; explode(s, cx, cy, B.r, B.dmgPlayer, B.dmgEnemy, pid, fl); }
   }
 
   // ── 총알 ───────────────────────────────────────────────
@@ -608,15 +633,18 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       for (let k = 0; k < steps && !b.dead; k++) {
         b.x += (b.vx * DT) / steps;
         b.y += (b.vy * DT) / steps;
-        if (b.x < 0 || b.y < 0 || b.x > C.WORLD_W || b.y > C.WORLD_H || hitsObstacle(s, b.x, b.y, 2)) {
+        const out = b.x < 0 || b.y < 0 || b.x > C.WORLD_W || b.y > C.WORLD_H;
+        const ob = out ? null : EFD.World.hitAt(s, b.x, b.y, 2, b.fl);
+        if (out || ob) {
           b.dead = true;
-          ev(s, { t: "spark", x: b.x, y: b.y });
-          if (b.exp) explode(s, b.x, b.y, b.exp, 0, b.dmg * 0.6, b.owner);
+          ev(s, { t: "spark", x: b.x, y: b.y, fl: b.fl });
+          if (ob && ob.hp) damageObject(s, ob, b.dmg * (b.crit ? 2 : 1), b.owner);
+          if (b.exp) explode(s, b.x, b.y, b.exp, 0, b.dmg * 0.6, b.owner, b.fl);
           break;
         }
         let target = null;
         forNear(b.x, b.y, 50, (e) => {
-          if (e.dead || b.hit.indexOf(e.id) >= 0) return;
+          if (e.dead || (e.fl || 0) !== b.fl || b.hit.indexOf(e.id) >= 0) return;
           const m = e.r + 4;
           if ((e.x - b.x) ** 2 + (e.y - b.y) ** 2 < m * m) { target = e; return false; }
         });
@@ -626,7 +654,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
           const owner = s.players[b.owner];
           if (owner) owner.hits++;
           damageEnemy(s, target, b.dmg * (b.crit ? 2 : 1), b.vx / sp, b.vy / sp, b.kb, b.owner, b.crit);
-          if (b.exp) explode(s, b.x, b.y, b.exp, 0, b.dmg * 0.6, b.owner);
+          if (b.exp) explode(s, b.x, b.y, b.exp, 0, b.dmg * 0.6, b.owner, b.fl);
           if (b.pierce-- <= 0) b.dead = true;
         }
       }
@@ -639,15 +667,15 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     for (const b of s.ebullets) {
       b.x += b.vx * DT; b.y += b.vy * DT;
       b.life -= DT;
-      if (b.life <= 0 || hitsObstacle(s, b.x, b.y, b.r)) { b.dead = true; ev(s, { t: "splat", x: b.x, y: b.y }); continue; }
+      if (b.life <= 0 || hitsObstacle(s, b.x, b.y, b.r, b.fl)) { b.dead = true; ev(s, { t: "splat", x: b.x, y: b.y, fl: b.fl || 0 }); continue; }
       for (const id in s.players) {
         const p = s.players[id];
-        if (!p.alive) continue;
+        if (!p.alive || (p.fl || 0) !== (b.fl || 0)) continue;
         const m = p.r + b.r;
         if ((p.x - b.x) ** 2 + (p.y - b.y) ** 2 < m * m) {
           b.dead = true;
           if (p.dashT <= 0) hurtPlayer(s, p, b.dmg, b.x, b.y);
-          ev(s, { t: "splat", x: b.x, y: b.y });
+          ev(s, { t: "splat", x: b.x, y: b.y, fl: b.fl || 0 });
           break;
         }
       }
@@ -657,7 +685,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   // ── 경험치 ─────────────────────────────────────────────
   function updateGems(s) {
     for (const g of s.gems) {
-      const p = nearestPlayer(s, g.x, g.y);
+      const p = nearestPlayer(s, g.x, g.y, g.fl, true);
       if (!p) continue;
       const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy);
       if (d < p.st.magnet || g.pull) {
@@ -682,7 +710,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     let inside = false;
     for (const id in s.players) {
       const p = s.players[id];
-      if (p.alive && Math.hypot(p.x - z.x, p.y - z.y) < z.r) inside = true;
+      if (p.alive && !p.fl && Math.hypot(p.x - z.x, p.y - z.y) < z.r) inside = true;
     }
     z.inside = inside;
     if (inside) z.hold += DT;

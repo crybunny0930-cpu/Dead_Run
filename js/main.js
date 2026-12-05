@@ -184,7 +184,7 @@
     setHtml("hp", hp);
     setText("lvl", String(me.level));
     const here = me.alive ? EFD.World.buildingAt(state, me.x, me.y) : null;
-    setText("loc", here ? "📍 " + here.name : "");
+    setText("loc", here ? "📍 " + here.name + ((here.floors || 1) > 1 ? ` · ${(me.fl || 0) + 1}층` : "") : "");
     $("xpfill").style.width = Math.min(100, (me.xp / me.xpNext) * 100) + "%";
     setText("kills", String(me.kills));
     setText("scrap", String(state.scrap));
