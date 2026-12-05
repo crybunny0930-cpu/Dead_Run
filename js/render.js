@@ -14,6 +14,7 @@ EFD.Render = (function () {
   const muzzle = {};  // 총구 화염
   let flashRed = 0, flashWhite = 0, floorFade = 0;
   let curFl = 0;      // 지금 내가 있는 층 (0 = 1층)
+  let curState = null;
   const objFlash = {}; // 맞은 가구 번쩍임
   let localPid = "p1";
   let t = 0;
@@ -62,18 +63,19 @@ EFD.Render = (function () {
     return ctx.createPattern(c, "repeat");
   }
 
-  function makeDecor(seed) {
+  function makeDecor(state) {
+    const seed = state.seed;
     decor = [];
     let s = seed || 1;
     const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    const T = C.TOWN, tx1 = T.x0 + T.step * (T.n - 1), ty1 = T.y0 + T.step * (T.n - 1);
+    const T = state.town || { x0: 0, y0: 0, x1: 0, y1: 0 };
     for (let i = 0; i < 1500; i++) {
       const k = r();
       const d = {
         x: r() * C.WORLD_W, y: r() * C.WORLD_H, rot: r() * 6.28, s: 0.6 + r() * 0.8,
         k: k < 0.35 ? "crack" : k < 0.6 ? "pebble" : k < 0.78 ? "bone" : k < 0.92 ? "shrub" : "skull",
       };
-      if (d.x > T.x0 - 80 && d.x < tx1 + 80 && d.y > T.y0 - 80 && d.y < ty1 + 80) continue; // 도시 안은 건너뜀
+      if (d.x > T.x0 - 40 && d.x < T.x1 + 40 && d.y > T.y0 - 40 && d.y < T.y1 + 40) continue; // 도시 안은 건너뜀
       decor.push(d);
     }
     decorSeed = seed;
@@ -187,7 +189,8 @@ EFD.Render = (function () {
   function draw(state, dt, opts) {
     t += dt;
     opts = opts || {};
-    if (state.seed !== decorSeed) makeDecor(state.seed);
+    if (state.seed !== decorSeed) makeDecor(state);
+    curState = state;
     const me = state.players[localPid];
     if (parts.length > 900) parts.splice(0, parts.length - 900);
 
@@ -239,12 +242,7 @@ EFD.Render = (function () {
       if (b) {
         ctx.fillStyle = "rgba(0,0,0,0.45)";
         ctx.fillRect(b.x + 14, b.y + 16, b.w, b.h);
-        ctx.fillStyle = "#8b6c50";
-        ctx.fillRect(b.x, b.y, b.w, b.h);
-        ctx.strokeStyle = "rgba(0,0,0,0.13)"; ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let x = b.x + 18; x < b.x + b.w; x += 18) { ctx.moveTo(x, b.y); ctx.lineTo(x, b.y + b.h); }
-        ctx.stroke();
+        drawFloor(b, curFl);
         ctx.save();
         ctx.beginPath(); ctx.rect(b.x - 1, b.y - 1, b.w + 2, b.h + 2); ctx.clip();
         drawLayer(state, curFl, rIn, inView, dt);
@@ -281,61 +279,88 @@ EFD.Render = (function () {
   }
 
   // ── 도시 그리기 ─────────────────────────────────────────
-  const GROUND = { yard: "#a59566", concrete: "#958c7f", asphalt: "#55504a", dirt: "#a98b5e" };
-  const FLOOR = { house: "#80634a", mart: "#d2ccbd", shop: "#b8ab95", gas: "#bdb5a6" };
-  const ROOF = { house: ["#7a3b2e", "#a2513d"], mart: ["#5f6b70", "#7d8a90"], shop: ["#4f5d4a", "#6d7d65"], gas: ["#8a2f2a", "#b0443a"] };
-  const SHOP_ROOF = [["#4f5d4a", "#6d7d65"], ["#5a4a6b", "#76628c"], ["#6b5a3a", "#8c7650"], ["#3e5a6b", "#577a8c"], ["#6b3e4a", "#8c5664"]];
+  // 구역 바닥: 종류마다 색 4가지 (구역마다 tone으로 고름)
+  const GROUND = {
+    yard: ["#8e9a5c", "#a59566", "#7f8c52", "#9c9a6a"],
+    concrete: ["#958c7f", "#8a8a86", "#a09484", "#8c857a"],
+    asphalt: ["#55504a", "#4d4a47", "#5a554d", "#514b44"],
+    dirt: ["#a98b5e", "#9e8458", "#b0905f", "#a08060"],
+  };
+  const WALK = ["#a39a8b", "#9a948a", "#b0a493"];
+  const ROAD = { asphalt: ["#4b4742", "#3f3c39", "#55504a"], worn: ["#5d5852", "#655f57", "#57534e"], dirt: ["#8f7350", "#9a7c55", "#85694a"] };
+  // 집: 지붕 색 8가지, 벽 색 6가지, 바닥 6가지
+  const HOUSE_ROOF = [["#7a3b2e", "#a2513d"], ["#3e4f66", "#566c8a"], ["#3f5a3a", "#577a50"], ["#a0522d", "#c46a3e"],
+    ["#3a3634", "#56504c"], ["#2f6363", "#438484"], ["#8c6d2a", "#b08c3c"], ["#5d4a63", "#7a6382"]];
+  const WALL_COL = ["#3a2f28", "#4a3f36", "#5e4c3c", "#3d4248", "#5b3d33", "#46503f"];
+  const HOUSE_FLOOR = [
+    { c: "#9a7552", k: "plank" }, { c: "#6e4f38", k: "plank" }, { c: "#cfc8ba", k: "tile" },
+    { c: "#b8a27e", k: "tile" }, { c: "#7d6c5c", k: "none" }, { c: "#8a6a48", k: "parquet" },
+  ];
+  const SHOP_FLOOR = ["#b8ab95", "#c9c4b8", "#a9a196", "#c2b49a", "#b4b8b0", "#bfae90"];
+  const FLOOR = { mart: "#d2ccbd", gas: "#bdb5a6" };
+  const ROOF = { mart: ["#5f6b70", "#7d8a90"], gas: ["#8a2f2a", "#b0443a"] };
+  const SHOP_ROOF = [["#4f5d4a", "#6d7d65"], ["#5a4a6b", "#76628c"], ["#6b5a3a", "#8c7650"], ["#3e5a6b", "#577a8c"], ["#6b3e4a", "#8c5664"], ["#6b6b3e", "#8c8c56"]];
   const roofA = {};
   let canopyA = 1;
+
+  // 이 시드로 0~1 난수 (그림 꾸밈용, 매 프레임 같은 값)
+  const hashR = (seed) => { let x = seed | 0 || 1; return () => ((x = (x * 16807) % 2147483647) / 2147483647); };
+
+  function floorStyle(b, fl) {
+    if (b.kind === "house") return HOUSE_FLOOR[((b.pal ? b.pal.floor : 0) + (fl || 0) * 2) % HOUSE_FLOOR.length];
+    if (b.kind === "shop") return { c: SHOP_FLOOR[(b.pal ? b.pal.floor : b.id) % SHOP_FLOOR.length], k: "tile" };
+    return { c: FLOOR[b.kind] || "#999", k: "tile" };
+  }
+  function drawFloor(b, fl) {
+    const f = floorStyle(b, fl);
+    ctx.fillStyle = f.c;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.strokeStyle = f.k === "tile" ? "rgba(0,0,0,0.08)" : "rgba(0,0,0,0.13)"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    const vert = b.pal && b.pal.dir;
+    if (f.k === "plank") {
+      if (vert) for (let x = b.x + 16; x < b.x + b.w; x += 16) { ctx.moveTo(x, b.y); ctx.lineTo(x, b.y + b.h); }
+      else for (let y = b.y + 16; y < b.y + b.h; y += 16) { ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y); }
+    } else if (f.k === "tile") {
+      const g = b.kind === "mart" ? 40 : 30;
+      for (let x = b.x + g; x < b.x + b.w; x += g) { ctx.moveTo(x, b.y); ctx.lineTo(x, b.y + b.h); }
+      for (let y = b.y + g; y < b.y + b.h; y += g) { ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y); }
+    } else if (f.k === "parquet") {
+      for (let y = b.y; y < b.y + b.h; y += 24) for (let x = b.x + ((y / 24) % 2) * 12; x < b.x + b.w; x += 24) { ctx.rect(x, y, 12, 24); }
+    }
+    ctx.stroke();
+  }
 
   function drawTown(state, rIn) {
     const T = C.TOWN;
     // 구역 바닥 + 인도
     for (const b of state.blocks) {
       if (!rIn(b.x - T.side, b.y - T.side, b.w + T.side * 2, b.h + T.side * 2)) continue;
-      ctx.fillStyle = "#a39a8b";
+      ctx.fillStyle = WALK[(b.walk || 0) % WALK.length];
       ctx.fillRect(b.x - T.side, b.y - T.side, b.w + T.side * 2, b.h + T.side * 2);
-      ctx.fillStyle = GROUND[b.ground] || GROUND.dirt;
+      // 보도블록 줄눈
+      ctx.strokeStyle = "rgba(0,0,0,0.08)"; ctx.lineWidth = 1; ctx.beginPath();
+      for (let x = b.x - T.side; x < b.x + b.w + T.side; x += 22) { ctx.moveTo(x, b.y - T.side); ctx.lineTo(x, b.y); ctx.moveTo(x, b.y + b.h); ctx.lineTo(x, b.y + b.h + T.side); }
+      for (let y = b.y; y < b.y + b.h; y += 22) { ctx.moveTo(b.x - T.side, y); ctx.lineTo(b.x, y); ctx.moveTo(b.x + b.w, y); ctx.lineTo(b.x + b.w + T.side, y); }
+      ctx.stroke();
+      const G = GROUND[b.ground] || GROUND.dirt;
+      ctx.fillStyle = G[(b.tone || 0) % G.length];
       ctx.fillRect(b.x, b.y, b.w, b.h);
       if (b.ground === "yard") {
-        ctx.fillStyle = "rgba(90,110,50,0.18)";
-        for (let i = 0; i < 14; i++) ctx.fillRect(b.x + ((i * 97) % b.w), b.y + ((i * 173) % b.h), 40, 26);
+        const rr = hashR(b.x * 7 + b.y);
+        ctx.fillStyle = b.tone % 2 ? "rgba(90,110,50,0.22)" : "rgba(140,120,70,0.2)";
+        for (let i = 0; i < 18; i++) { ctx.beginPath(); ctx.ellipse(b.x + rr() * b.w, b.y + rr() * b.h, 14 + rr() * 26, 9 + rr() * 14, rr() * 3, 0, 6.28); ctx.fill(); }
       }
     }
     // 도로
     for (const r of state.roads) {
       if (!rIn(r.x, r.y, r.w, r.h)) continue;
-      ctx.fillStyle = "#4b4742";
+      const P = ROAD[r.st] || ROAD.asphalt;
+      ctx.fillStyle = P[(r.tone || 0) % P.length];
       ctx.fillRect(r.x, r.y, r.w, r.h);
+      if (r.st === "worn" || r.st === "dirt") drawRoadWear(r, rIn);
     }
-    ctx.strokeStyle = "rgba(230,200,90,0.55)";
-    ctx.lineWidth = 4;
-    ctx.setLineDash([34, 30]);
-    const cross = [];
-    for (let i = 0; i < T.n; i++) cross.push(T.x0 + i * T.step);
-    for (const r of state.roads) {
-      if (!rIn(r.x, r.y, r.w, r.h)) continue;
-      ctx.beginPath();
-      if (r.v) {
-        const x = r.x + r.w / 2;
-        let y = r.y;
-        for (const c of cross.concat([r.y + r.h])) {
-          const e = Math.min(c - T.roadW / 2, r.y + r.h);
-          if (e > y) { ctx.moveTo(x, y); ctx.lineTo(x, e); }
-          y = Math.max(y, c + T.roadW / 2);
-        }
-      } else {
-        const y = r.y + r.h / 2;
-        let x = r.x;
-        for (const c of cross.concat([r.x + r.w])) {
-          const e = Math.min(c - T.roadW / 2, r.x + r.w);
-          if (e > x) { ctx.moveTo(x, y); ctx.lineTo(e, y); }
-          x = Math.max(x, c + T.roadW / 2);
-        }
-      }
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
+    drawRoadMarks(state, rIn);
     // 주차장 칸
     ctx.strokeStyle = "rgba(240,235,220,0.45)";
     ctx.lineWidth = 2;
@@ -351,31 +376,149 @@ EFD.Render = (function () {
       }
       ctx.stroke();
     }
+    // 현관 돌길
+    for (const d of state.decos || []) if (d.k === "path" && rIn(d.x, d.y, d.w, d.h)) drawPath(d);
     // 건물 그림자 + 바닥
     for (const b of state.buildings) {
       if (!rIn(b.x, b.y, b.w + 14, b.h + 14)) continue;
       ctx.fillStyle = "rgba(20,12,5,0.3)";
       ctx.fillRect(b.x + 10, b.y + 12, b.w, b.h);
-      ctx.fillStyle = FLOOR[b.kind] || "#999";
-      ctx.fillRect(b.x, b.y, b.w, b.h);
-      if (b.kind === "mart" || b.kind === "gas") {
-        ctx.strokeStyle = "rgba(0,0,0,0.07)"; ctx.lineWidth = 1;
+      drawFloor(b, 0);
+    }
+  }
+
+  // 낡은 길: 땜질 자국과 금 / 흙길: 바퀴 자국
+  function drawRoadWear(r, rIn) {
+    const rr = hashR(r.seed || 7), L = r.v ? r.h : r.w, n = Math.floor(L / 140);
+    if (r.st === "dirt") {
+      ctx.strokeStyle = "rgba(70,50,30,0.22)"; ctx.lineWidth = 5; ctx.beginPath();
+      for (const k of [-0.22, 0.22]) {
+        if (r.v) { ctx.moveTo(r.x + r.w * (0.5 + k), r.y); ctx.lineTo(r.x + r.w * (0.5 + k), r.y + r.h); }
+        else { ctx.moveTo(r.x, r.y + r.h * (0.5 + k)); ctx.lineTo(r.x + r.w, r.y + r.h * (0.5 + k)); }
+      }
+      ctx.stroke();
+      ctx.fillStyle = "rgba(60,45,30,0.15)";
+      for (let i = 0; i < n; i++) {
+        const a = rr() * L, b = rr();
+        const x = r.v ? r.x + b * r.w : r.x + a, y = r.v ? r.y + a : r.y + b * r.h;
+        if (!rIn(x - 30, y - 30, 60, 60)) continue;
+        ctx.beginPath(); ctx.ellipse(x, y, 10 + rr() * 22, 6 + rr() * 10, rr() * 3, 0, 6.28); ctx.fill();
+      }
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      const a = rr() * L, b = rr(), pw = 30 + rr() * 60, ph = 20 + rr() * 30;
+      const x = r.v ? r.x + b * (r.w - ph) : r.x + a, y = r.v ? r.y + a : r.y + b * (r.h - ph);
+      const w = r.v ? ph : pw, h = r.v ? pw : ph;
+      if (!rIn(x, y, w, h)) { rr(); continue; }
+      ctx.fillStyle = rr() < 0.5 ? "rgba(30,28,26,0.35)" : "rgba(150,140,125,0.18)";
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = "rgba(25,22,20,0.45)"; ctx.lineWidth = 1.5; ctx.beginPath();
+      let cx = x + w / 2, cy = y + h / 2; ctx.moveTo(cx, cy);
+      for (let j = 0; j < 4; j++) { cx += (rr() - 0.5) * 50; cy += (rr() - 0.5) * 50; ctx.lineTo(cx, cy); }
+      ctx.stroke();
+    }
+  }
+
+  // 차선: 큰길은 노란 겹선 + 흰 점선, 보통 길은 노란 점선, 낡은 길은 흐린 선, 흙길은 없음. 큰 교차로에 횡단보도
+  function drawRoadMarks(state, rIn) {
+    const paved = state.roads.filter((r) => r.st !== "dirt");
+    for (const r of paved) {
+      if (!rIn(r.x, r.y, r.w, r.h)) continue;
+      // 교차하는 도로 구간은 비움
+      const cuts = [];
+      for (const o of state.roads) {
+        if (o.v === r.v) continue;
+        if (r.v) { if (o.x < r.x + r.w && o.x + o.w > r.x) cuts.push([o.y, o.y + o.h]); }
+        else if (o.y < r.y + r.h && o.y + o.h > r.y) cuts.push([o.x, o.x + o.w]);
+      }
+      cuts.sort((a, b) => a[0] - b[0]);
+      const a0 = r.v ? r.y : r.x, a1 = r.v ? r.y + r.h : r.x + r.w;
+      const segs = [];
+      let cur = a0;
+      for (const c of cuts) { if (c[0] > cur) segs.push([cur, c[0]]); cur = Math.max(cur, c[1]); }
+      if (cur < a1) segs.push([cur, a1]);
+      const mid = r.v ? r.x + r.w / 2 : r.y + r.h / 2, half = (r.v ? r.w : r.h) / 2;
+      const line = (off, col, wd, dash) => {
+        ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.setLineDash(dash || []);
         ctx.beginPath();
-        for (let x = b.x + 40; x < b.x + b.w; x += 40) { ctx.moveTo(x, b.y); ctx.lineTo(x, b.y + b.h); }
-        for (let y = b.y + 40; y < b.y + b.h; y += 40) { ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y); }
+        for (const sg of segs) {
+          if (r.v) { ctx.moveTo(mid + off, sg[0] + 6); ctx.lineTo(mid + off, sg[1] - 6); }
+          else { ctx.moveTo(sg[0] + 6, mid + off); ctx.lineTo(sg[1] - 6, mid + off); }
+        }
         ctx.stroke();
-      } else if (b.kind === "house") {
-        ctx.strokeStyle = "rgba(0,0,0,0.12)"; ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let y = b.y + 18; y < b.y + b.h; y += 18) { ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y); }
-        ctx.stroke();
+      };
+      if (r.main) {
+        line(-4, "rgba(235,200,80,0.8)", 3); line(4, "rgba(235,200,80,0.8)", 3);
+        line(-half / 2, "rgba(240,240,230,0.55)", 3, [30, 26]); line(half / 2, "rgba(240,240,230,0.55)", 3, [30, 26]);
+        // 갓길선
+        line(-half + 8, "rgba(240,240,230,0.45)", 2); line(half - 8, "rgba(240,240,230,0.45)", 2);
+      } else if (r.st === "worn") line(0, "rgba(220,215,200,0.25)", 3, [20, 40]);
+      else line(0, "rgba(230,200,90,0.55)", 4, [34, 30]);
+      ctx.setLineDash([]);
+      // 횡단보도: 큰길과 만나는 곳 양쪽
+      if (r.main) {
+        ctx.fillStyle = "rgba(240,240,230,0.5)";
+        for (const c of cuts) for (const edge of [c[0] - 30, c[1] + 6]) {
+          for (let k = -half + 8; k < half - 12; k += 16) {
+            if (r.v) ctx.fillRect(mid + k, edge, 9, 24); else ctx.fillRect(edge, mid + k, 24, 9);
+          }
+        }
+      }
+    }
+  }
+
+  function drawPath(d) {
+    const c = ["#bfb39c", "#a9a39a", "#c4ab8a", "#b5ab9e"][(d.c || 0) % 4];
+    ctx.fillStyle = "rgba(0,0,0,0.12)"; ctx.fillRect(d.x + 2, d.y + 2, d.w, d.h);
+    ctx.fillStyle = c; ctx.fillRect(d.x, d.y, d.w, d.h);
+    ctx.strokeStyle = "rgba(60,45,30,0.25)"; ctx.lineWidth = 1.5; ctx.beginPath();
+    if (d.w < d.h) for (let y = d.y + 18; y < d.y + d.h; y += 18) { ctx.moveTo(d.x, y); ctx.lineTo(d.x + d.w, y); }
+    else for (let x = d.x + 18; x < d.x + d.w; x += 18) { ctx.moveTo(x, d.y); ctx.lineTo(x, d.y + d.h); }
+    ctx.stroke();
+  }
+
+  // 문: 바닥 쪽 문턱 + 열린 문짝과 여닫는 호(도면 기호) + 바깥 발판
+  function drawDoors(state, rIn) {
+    const t = C.TOWN.wall;
+    for (const b of state.buildings) {
+      if (!b.doors || !rIn(b.x - 40, b.y - 40, b.w + 80, b.h + 80)) continue;
+      for (const d of b.doors) {
+        const hor = d.side === "n" || d.side === "s";
+        const inward = d.side === "n" || d.side === "w" ? 1 : -1; // 안쪽 방향 (+y 또는 +x)
+        const out = -inward;
+        const hw = d.w / 2;
+        // 발판 (바깥)
+        ctx.fillStyle = d.main ? "#8a3a2e" : "#5a5248";
+        if (hor) ctx.fillRect(d.x - hw * 0.7, d.y + out * (t / 2) + (out > 0 ? 2 : -14), hw * 1.4, 12);
+        else ctx.fillRect(d.x + out * (t / 2) + (out > 0 ? 2 : -14), d.y - hw * 0.7, 12, hw * 1.4);
+        // 문턱
+        ctx.fillStyle = "#c9b79a";
+        if (hor) ctx.fillRect(d.x - hw, d.y - t / 2, d.w, t); else ctx.fillRect(d.x - t / 2, d.y - hw, t, d.w);
+        // 문짝 (양쪽 문틀 기둥에서 안쪽으로 열림)
+        const leaves = d.w > 100 ? 2 : 1, lw = d.w / leaves;
+        for (let i = 0; i < leaves; i++) {
+          const sgn = i === 0 ? 1 : -1;
+          const hx = hor ? d.x - sgn * hw : d.x + inward * (t / 2);
+          const hy = hor ? d.y + inward * (t / 2) : d.y - sgn * hw;
+          const ex = hor ? hx : hx + inward * lw, ey = hor ? hy + inward * lw : hy;
+          ctx.strokeStyle = "rgba(255,245,220,0.35)"; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          const a0 = Math.atan2(ey - hy, ex - hx), a1 = hor ? (sgn > 0 ? 0 : Math.PI) : (sgn > 0 ? Math.PI / 2 : -Math.PI / 2);
+          ctx.arc(hx, hy, lw, Math.min(a0, a1), Math.max(a0, a1));
+          if (Math.abs(a0 - a1) > Math.PI) { ctx.beginPath(); ctx.arc(hx, hy, lw, Math.max(a0, a1), Math.min(a0, a1) + 6.283); }
+          ctx.stroke(); ctx.setLineDash([]);
+          ctx.strokeStyle = d.main ? "#7a4a26" : "#6a6058"; ctx.lineWidth = 5;
+          ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(ex, ey); ctx.stroke();
+          circ(hx, hy, 3, "#2a2018");
+        }
       }
     }
   }
 
   // ── 한 층의 물건과 캐릭터 ──────────────────────────────
   function drawLayer(state, fl, rIn, inView, dt) {
-    for (const d of state.decos || []) if ((d.fl || 0) === fl && rIn(d.x, d.y, d.w, d.h)) drawRug(d);
+    for (const d of state.decos || []) if (d.k === "rug" && (d.fl || 0) === fl && rIn(d.x, d.y, d.w, d.h)) drawRug(d);
     for (const d of decals) {
       if ((d.fl || 0) !== fl || !inView(d.x, d.y, d.r)) continue;
       ctx.fillStyle = `rgba(${d.c},${d.a})`;
@@ -405,6 +548,7 @@ EFD.Render = (function () {
 
     if (fl === 0) for (const o of state.obstacles) if (inView(o.x, o.y, o.r * 1.4)) drawObstacle(o);
     drawRects(state, rIn, fl, dt);
+    if (fl === 0) drawDoors(state, rIn);
 
     for (const e of state.enemies) if ((e.fl || 0) === fl && inView(e.x, e.y, e.r + 20)) drawEnemy(e, state);
     for (const id in state.players) { const p = state.players[id]; if ((p.fl || 0) === fl) drawPlayer(p, id === localPid, dt); }
@@ -462,6 +606,7 @@ EFD.Render = (function () {
 
   // 가구 색 (부서질 때 파편 색으로도 씀)
   const OBJ_COL = {
+    bench: "#7a5233",
     sofa: "#6b4a7a", armchair: "#6b4a7a", tv: "#1d1d22", coffee: "#7a5233", bookshelf: "#5a3d26", plant: "#4f8a3a",
     fridge: "#a8c8d4", sink: "#9aa3a8", stove: "#3a3a3a", cupboard: "#8a6440", gas: "#c0392b", table: "#5e4128", chair: "#7a5233",
     bed: "#9b4d40", wardrobe: "#6a4a30", desk: "#8a6a48", nightstand: "#7a5233", bathtub: "#e8eef0", toilet: "#eef2f2", basin: "#e8eef0",
@@ -517,10 +662,12 @@ EFD.Render = (function () {
       if (hor) fn(x + pad + i * s, y + pad, s, h - pad * 2); else fn(x + pad, y + pad + i * s, w - pad * 2, s);
     };
     switch (r.k) {
-      case "wall":
-        box(x, y, w, h, col);
+      case "wall": {
+        const bb = r.b && curState && curState.buildings[r.b - 1];
+        box(x, y, w, h, bb && bb.pal && bb.kind === "house" ? WALL_COL[bb.pal.wall % WALL_COL.length] : col);
         box(x, y, w, Math.min(4, h), "rgba(255,240,220,0.12)");
         break;
+      }
       case "rail":
         box(x, y, w, h, col);
         box(x + 1, y + 1, w - 2, h - 2, "#8a6a4a");
@@ -692,6 +839,12 @@ EFD.Render = (function () {
         box(hor ? x : x, hor ? y : y, hor ? 8 : w, hor ? h : 8, "#777");
         box(hor ? x + w - 8 : x, hor ? y : y + h - 8, hor ? 8 : w, hor ? h : 8, "#777");
         break;
+      case "bench":
+        box(x, y, w, h, "#7a5233");
+        ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 1; ctx.beginPath();
+        for (let i = 1; i < 3; i++) { if (hor) { ctx.moveTo(x, y + (h * i) / 3); ctx.lineTo(x + w, y + (h * i) / 3); } else { ctx.moveTo(x + (w * i) / 3, y); ctx.lineTo(x + (w * i) / 3, y + h); } }
+        ctx.stroke();
+        break;
       case "trash":
         box(x, y, w, h, col);
         box(x, y, w, 4, "#2a4a30");
@@ -705,7 +858,7 @@ EFD.Render = (function () {
     }
   }
 
-  // 지붕: 내가 들어간 건물만 투명해져서 안이 보임
+  // 지붕: 내가 들어간 건물만 투명해짐. 집은 박공·모임·평지붕 3가지, 문 위에는 차양
   function drawRoofs(state, rIn, dt) {
     const me = state.players[localPid];
     const k = 1 - Math.exp(-10 * dt);
@@ -713,24 +866,52 @@ EFD.Render = (function () {
       const inside = me && me.x > b.x && me.x < b.x + b.w && me.y > b.y && me.y < b.y + b.h;
       const cur = roofA[b.id] === undefined ? 1 : roofA[b.id];
       const a = (roofA[b.id] = cur + ((inside ? 0 : 1) - cur) * (dt ? k : 1));
-      if (a < 0.02 || !rIn(b.x - 6, b.y - 6, b.w + 12, b.h + 12)) continue;
-      const col = b.kind === "shop" ? SHOP_ROOF[b.id % SHOP_ROOF.length] : ROOF[b.kind] || ROOF.house;
+      if (a < 0.02 || !rIn(b.x - 30, b.y - 30, b.w + 60, b.h + 60)) continue;
+      const pal = b.pal || { roof: b.id, type: "gable", dir: 0 };
+      const col = b.kind === "house" ? HOUSE_ROOF[pal.roof % HOUSE_ROOF.length] : b.kind === "shop" ? SHOP_ROOF[(pal.roof + b.id) % SHOP_ROOF.length] : ROOF[b.kind] || ROOF.mart;
       ctx.globalAlpha = a;
+      const X = b.x - 6, Y = b.y - 6, Wd = b.w + 12, Ht = b.h + 12;
       ctx.fillStyle = col[0];
-      ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
-      ctx.fillStyle = col[1];
-      if (b.kind === "house") {
-        // 박공지붕: 가운데 용마루
-        if (b.w >= b.h) { ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, (b.h + 12) / 2); }
-        else { ctx.fillRect(b.x - 6, b.y - 6, (b.w + 12) / 2, b.h + 12); }
-        ctx.strokeStyle = "rgba(0,0,0,0.18)"; ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let y = b.y; y < b.y + b.h; y += 12) { ctx.moveTo(b.x - 6, y); ctx.lineTo(b.x + b.w + 6, y); }
+      ctx.fillRect(X, Y, Wd, Ht);
+      if (b.kind === "house" && pal.type === "gable") {
+        // 박공지붕: 용마루 한 줄, 한쪽 면이 밝음
+        ctx.fillStyle = col[1];
+        if (b.w >= b.h) ctx.fillRect(X, Y, Wd, Ht / 2); else ctx.fillRect(X, Y, Wd / 2, Ht);
+        ctx.strokeStyle = "rgba(0,0,0,0.18)"; ctx.lineWidth = 1; ctx.beginPath();
+        if (b.w >= b.h) for (let y = Y + 12; y < Y + Ht; y += 12) { ctx.moveTo(X, y); ctx.lineTo(X + Wd, y); }
+        else for (let x = X + 12; x < X + Wd; x += 12) { ctx.moveTo(x, Y); ctx.lineTo(x, Y + Ht); }
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 3; ctx.beginPath();
+        if (b.w >= b.h) { ctx.moveTo(X, Y + Ht / 2); ctx.lineTo(X + Wd, Y + Ht / 2); } else { ctx.moveTo(X + Wd / 2, Y); ctx.lineTo(X + Wd / 2, Y + Ht); }
+        ctx.stroke();
+      } else if (b.kind === "house" && pal.type === "hip") {
+        // 모임지붕: 네 면이 가운데 용마루로 모임
+        const r = Math.min(Wd, Ht) / 2;
+        const ax = X + r, bx = X + Wd - r, ay = Y + r, by = Y + Ht - r;
+        const face = (pts, c) => { ctx.fillStyle = c; ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.fill(); };
+        face([[X, Y], [X + Wd, Y], [bx, ay], [ax, ay]], col[1]);
+        face([[X, Y], [ax, ay], [ax, by], [X, Y + Ht]], shade(col[1], -10));
+        face([[X, Y + Ht], [ax, by], [bx, by], [X + Wd, Y + Ht]], shade(col[0], -12));
+        face([[X + Wd, Y], [X + Wd, Y + Ht], [bx, by], [bx, ay]], col[0]);
+        ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 2; ctx.beginPath();
+        ctx.moveTo(X, Y); ctx.lineTo(ax, ay); ctx.lineTo(bx, ay); ctx.lineTo(X + Wd, Y);
+        ctx.moveTo(X, Y + Ht); ctx.lineTo(ax, by); ctx.lineTo(bx, by); ctx.lineTo(X + Wd, Y + Ht);
+        ctx.moveTo(ax, ay); ctx.lineTo(ax, by); ctx.moveTo(bx, ay); ctx.lineTo(bx, by);
         ctx.stroke();
       } else {
+        // 평지붕 (집의 옥상, 가게, 마트): 난간 테두리 + 실외기
+        ctx.fillStyle = col[1];
         ctx.fillRect(b.x + 4, b.y + 4, b.w - 8, b.h - 8);
         ctx.fillStyle = "rgba(0,0,0,0.15)";
-        for (let x = b.x + 30; x < b.x + b.w - 30; x += 90) ctx.fillRect(x, b.y + 20, 34, 24); // 환풍기
+        if (b.kind === "house") {
+          ctx.fillRect(b.x + b.w * 0.15, b.y + b.h * 0.2, 30, 22);
+          ctx.beginPath(); ctx.arc(b.x + b.w * 0.75, b.y + b.h * 0.7, 18, 0, 6.28); ctx.fill(); // 물탱크
+        } else for (let x = b.x + 30; x < b.x + b.w - 30; x += 90) ctx.fillRect(x, b.y + 20, 34, 24); // 환풍기
+      }
+      // 층수 표시 (집: 지붕에 작은 창)
+      if (b.kind === "house" && b.floors > 1) {
+        ctx.fillStyle = "rgba(255,235,180,0.35)";
+        for (let i = 0; i < b.floors - 1; i++) ctx.fillRect(b.x + 14 + i * 22, b.y + 10, 14, 10);
       }
       if (b.kind !== "house") {
         const fs = b.kind === "mart" ? 34 : b.kind === "gas" ? 18 : Math.max(13, Math.min(20, b.w / 6));
@@ -742,6 +923,7 @@ EFD.Render = (function () {
         ctx.fillText(b.name, b.x + b.w / 2, b.y + b.h / 2);
         ctx.textBaseline = "alphabetic";
       }
+      drawAwnings(b, col);
       ctx.globalAlpha = 1;
     }
     // 주유소 지붕
@@ -758,6 +940,33 @@ EFD.Render = (function () {
     }
   }
 
+  // 문 위 차양 + 안쪽을 가리키는 화살표 (지붕이 덮여 있어도 문 위치가 보이게)
+  function drawAwnings(b, col) {
+    for (const d of b.doors || []) {
+      const hor = d.side === "n" || d.side === "s", out = d.side === "s" || d.side === "e" ? 1 : -1;
+      const aw = d.w + 10, dp = 16;
+      const ex = hor ? d.x : out > 0 ? b.x + b.w + 6 : b.x - 6, ey = hor ? (out > 0 ? b.y + b.h + 6 : b.y - 6) : d.y;
+      const x = hor ? ex - aw / 2 : out > 0 ? ex : ex - dp, y = hor ? (out > 0 ? ey : ey - dp) : ey - aw / 2;
+      const w = hor ? aw : dp, h = hor ? dp : aw;
+      ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(x + 3, y + 3, w, h);
+      ctx.fillStyle = d.main ? "#e8dcc0" : "#bdb4a4"; ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = d.main ? "#d2402f" : "#6f8a96";
+      const n = Math.max(3, Math.round(aw / 14));
+      for (let i = 0; i < n; i += 2) {
+        if (hor) ctx.fillRect(x + (i * aw) / n, y, aw / n, h); else ctx.fillRect(x, y + (i * aw) / n, w, aw / n);
+      }
+      // 화살표 (안쪽으로)
+      const cx = hor ? ex : ex + out * dp / 2, cy = hor ? ey + out * dp / 2 : ey;
+      ctx.fillStyle = d.main ? "#ffe9a8" : "#e8e0d0"; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      const s = 7, ix = hor ? 0 : -out, iy = hor ? -out : 0; // 안쪽 방향
+      ctx.moveTo(cx + ix * s, cy + iy * s);
+      ctx.lineTo(cx - ix * s + iy * s, cy - iy * s + ix * s);
+      ctx.lineTo(cx - ix * s - iy * s, cy - iy * s - ix * s);
+      ctx.closePath(); ctx.stroke(); ctx.fill();
+    }
+  }
+
   // ── 지도 (M키) ─────────────────────────────────────────
   let mapCache = null, mapKey = "";
   const MAP_COL = { house: "#b4664f", mart: "#e0b84a", shop: "#7fae6a", gas: "#d9574a" };
@@ -767,12 +976,19 @@ EFD.Render = (function () {
     const g = c.getContext("2d");
     g.scale((size * dpr) / C.WORLD_W, (size * dpr) / C.WORLD_H);
     g.fillStyle = "#b8925f"; g.fillRect(0, 0, C.WORLD_W, C.WORLD_H);
-    for (const b of state.blocks) { g.fillStyle = GROUND[b.ground]; g.fillRect(b.x - 10, b.y - 10, b.w + 20, b.h + 20); }
-    g.fillStyle = "#3d3a36";
-    for (const r of state.roads) g.fillRect(r.x, r.y, r.w, r.h);
+    for (const b of state.blocks) { const G = GROUND[b.ground] || GROUND.dirt; g.fillStyle = G[(b.tone || 0) % G.length]; g.fillRect(b.x - 10, b.y - 10, b.w + 20, b.h + 20); }
+    for (const r of state.roads) { g.fillStyle = r.st === "dirt" ? "#7d6545" : r.main ? "#2e2c2a" : "#3d3a36"; g.fillRect(r.x, r.y, r.w, r.h); }
     g.fillStyle = "#4e4a45";
     for (const l of state.lots) g.fillRect(l.x, l.y, l.w, l.h);
     for (const b of state.buildings) { g.fillStyle = MAP_COL[b.kind] || "#999"; g.fillRect(b.x, b.y, b.w, b.h); }
+    // 문 (흰 점)
+    g.fillStyle = "#fff8e0";
+    const dk = Math.max(26, (2.2 * C.WORLD_W) / size);
+    for (const b of state.buildings) for (const d of b.doors || []) g.fillRect(d.x - dk / 2, d.y - dk / 2, dk, dk);
+    g.fillStyle = "#4f7a3a";
+    for (const o of state.obstacles) if (o.k === "tree") { g.beginPath(); g.arc(o.x, o.y, o.r, 0, 6.28); g.fill(); }
+    g.fillStyle = "#4f8fb0";
+    for (const o of state.obstacles) if (o.k === "fountain") { g.beginPath(); g.arc(o.x, o.y, o.r, 0, 6.28); g.fill(); }
     g.fillStyle = "#d9574a";
     for (const cp of state.canopies) g.fillRect(cp.x, cp.y, cp.w, cp.h);
     g.fillStyle = "#6d5a47";
@@ -840,7 +1056,7 @@ EFD.Render = (function () {
       ctx.font = "700 12px sans-serif"; ctx.fillStyle = "#a8957a";
       const hint = EFD.Input.isTouch ? ["지도 버튼으로 닫기"] : ["M 키로 닫기", "게임은 계속 진행 중"];
       hint.forEach((h, i) => ctx.fillText(h, ox - 14, oy + 38 + i * 16));
-      const legend = [["#fff36a", "나"], ["#e0b84a", "마트"], ["#7fae6a", "상가"], ["#b4664f", "주택"], ["#d9574a", "주유소"], ["#ff3c28", "좀비"], ["#7dffb0", "탈출"]];
+      const legend = [["#fff36a", "나"], ["#e0b84a", "마트"], ["#7fae6a", "상가"], ["#b4664f", "주택"], ["#d9574a", "주유소"], ["#ff3c28", "좀비"], ["#7dffb0", "탈출"], ["#fff8e0", "문"]];
       ctx.textAlign = "left"; ctx.font = "700 13px sans-serif";
       legend.forEach(([c, label], i) => {
         const ly = oy + (EFD.Input.isTouch ? 70 : 14) + i * 22;
@@ -890,7 +1106,30 @@ EFD.Render = (function () {
     ctx.translate(o.x, o.y);
     ctx.fillStyle = "rgba(40,25,10,0.3)";
     ctx.beginPath(); ctx.ellipse(8, 10, o.r * 1.05, o.r * 0.8, 0, 0, 6.28); ctx.fill();
-    if (o.k === "wreck") {
+    if (o.k === "fountain") {
+      circ(0, 0, o.r, "#a9a39a"); circ(0, 0, o.r - 8, "#4f8fb0");
+      ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2;
+      for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(0, 0, ((t * 14 + i * 14) % 40) + 6, 0, 6.28); ctx.stroke(); }
+      circ(0, 0, 10, "#c9c3b8");
+    } else if (o.k === "tree") {
+      ctx.rotate(o.rot);
+      if (o.v === 2) {
+        // 야자수
+        ctx.fillStyle = "#3f6b2e"; ctx.strokeStyle = "#2f5222"; ctx.lineWidth = 2;
+        for (let i = 0; i < 7; i++) {
+          ctx.save(); ctx.rotate((i / 7) * 6.28);
+          ctx.beginPath(); ctx.ellipse(o.r * 0.75, 0, o.r * 0.85, o.r * 0.22, 0, 0, 6.28); ctx.fill(); ctx.stroke();
+          ctx.restore();
+        }
+        circ(0, 0, o.r * 0.25, "#6b4a2a");
+      } else {
+        const c = o.v === 1 ? ["#6b7a35", "#87964a"] : ["#3e6b34", "#558a45"];
+        circ(0, 0, o.r * 1.05, c[0]);
+        circ(-o.r * 0.25, -o.r * 0.2, o.r * 0.6, c[1]);
+        circ(o.r * 0.35, o.r * 0.2, o.r * 0.45, c[1]);
+        circ(-o.r * 0.3, -o.r * 0.35, o.r * 0.22, "rgba(255,255,220,0.15)");
+      }
+    } else if (o.k === "wreck") {
       ctx.rotate(o.rot);
       const w = o.r * 1.9, h = o.r * 1.15;
       ctx.fillStyle = "#6b3a22";
