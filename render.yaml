@@ -1,0 +1,11 @@
+# Render 배포 설정 (New → Blueprint 에서 이 저장소를 고르면 자동으로 읽음)
+services:
+  - type: web
+    name: dead-run
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true

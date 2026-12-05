@@ -8,11 +8,13 @@
   const C = EFD.CONFIG, Sim = EFD.Sim, R = EFD.Render, I = EFD.Input, A = EFD.Audio;
   const $ = (id) => document.getElementById(id);
   const SAVE_KEY = "efd-deadrun-v1";
-  const PID = "p1"; // 내 플레이어 id (멀티플레이 땐 서버가 정해줌)
+  let PID = "p1";   // 내 플레이어 id (멀티플레이 땐 서버가 정해줌)
+  let net = null;   // 멀티플레이 연결 (혼자 할 땐 null)
+  let watchId = null; // 내가 죽은 뒤 관전 중인 동료
 
   // ── 저장 ──────────────────────────────────────────────
   function defaults() {
-    return { scrap: 0, meta: {}, best: { wave: 0, wins: 0, kills: 0, runs: 0, fastest: 0 }, settings: { sfx: 0.7, bgm: 0.45, autoAim: true } };
+    return { scrap: 0, meta: {}, best: { wave: 0, wins: 0, kills: 0, runs: 0, fastest: 0 }, settings: { sfx: 0.7, bgm: 0.45, autoAim: true, name: "", server: "" } };
   }
   function load() {
     const d = defaults();
@@ -35,11 +37,12 @@
   let mapOpen = false;    // M키 지도 (열려 있어도 게임은 계속 진행 — 하드코어)
 
   // ── 화면 전환 ─────────────────────────────────────────
-  const screens = ["title", "shop", "howto", "result", "pause"];
+  const screens = ["title", "shop", "howto", "result", "pause", "lobby"];
   function show(id) {
     for (const s of screens) $(s).hidden = s !== id;
   }
   function toTitle() {
+    if (net) { net.close(); net = null; }
     mode = "title"; state = null; paused = false;
     document.body.classList.remove("playing");
     $("hud").hidden = true;
@@ -59,8 +62,17 @@
   // ── 게임 시작 ─────────────────────────────────────────
   function startRun() {
     A.unlock();
+    if (net) { net.close(); net = null; }
+    PID = "p1";
     const seed = (Math.random() * 4294967296) >>> 0;
     state = Sim.createState({ seed, players: [{ id: PID, name: "나", meta: save.meta }] });
+    beginPlay();
+  }
+  /** 혼자 하기와 멀티 공통: state가 준비된 뒤 화면을 게임으로 */
+  function beginPlay() {
+    watchId = null;
+    $("btnRestart").hidden = !!net;
+    $("netInfo").hidden = !net;
     R.setLocal(PID);
     R.reset(state);
     I.releaseAll();
@@ -82,10 +94,21 @@
     last = now;
     if (!state) { drawIdle(dt); return; }
 
-    const me = state.players[PID];
-    const frozen = paused;
+    const frozen = paused && !net; // 멀티에선 메뉴를 열어도 게임은 계속 (다른 사람이 있으니까)
 
-    if (!frozen && (mode === "play" || mode === "over")) {
+    if (net) {
+      // 멀티: 서버에서 온 효과·소리 처리 → 내 입력 보내기(60Hz) → 부드럽게 보간
+      drainNet();
+      if (mode === "play") {
+        acc += dt;
+        let n = 0;
+        while (acc >= Sim.DT && n < 6) { tick(); acc -= Sim.DT; n++; }
+        if (n >= 6) acc = 0;
+        net.flush();
+      }
+      net.interp();
+      updateWatch();
+    } else if (!frozen && (mode === "play" || mode === "over")) {
       acc += dt;
       let n = 0;
       while (acc >= Sim.DT && n < 6) { tick(); acc -= Sim.DT; n++; }
@@ -98,7 +121,12 @@
       if (endTimer > 1.8) finishRun();
     }
 
+    const me = state.players[PID];
+    // 서버 보정으로 생긴 작은 차이는 그릴 때만 살짝 밀어서 부드럽게
+    const sx = net ? net.smooth.x : 0, sy = net ? net.smooth.y : 0;
+    if (me) { me.x += sx; me.y += sy; }
     R.draw(state, frozen ? 0 : dt, { touch: I.isTouch, map: mapOpen && mode === "play" });
+    if (me) { me.x -= sx; me.y -= sy; }
     updateHud(me);
   }
 
@@ -106,11 +134,12 @@
   let idleState = null;
   function drawIdle(dt) {
     if (!idleState) {
-      idleState = Sim.createState({ seed: 4242, players: [{ id: PID }] });
-      idleState.players[PID].alive = true;
-      R.setLocal(PID); R.reset(idleState);
+      idleState = Sim.createState({ seed: 4242, players: [{ id: "p1" }] });
+      idleState.players.p1.alive = true;
+      R.reset(idleState);
     }
-    const p = idleState.players[PID];
+    R.setLocal("p1");
+    const p = idleState.players.p1;
     p.a += dt * 0.15;
     p.x = C.WORLD_W / 2 + Math.cos(performance.now() / 9000) * 300;
     p.y = C.WORLD_H / 2 + Math.sin(performance.now() / 9000) * 300;
@@ -122,8 +151,30 @@
     const scr = R.screenOf(me.x, me.y);
     const cmd = I.command(scr, autoAim(me));
     if (invOpen) cmd.fire = false; // 가방을 보는 동안은 쏘지 않음 (게임은 계속 진행)
+    if (net) {
+      // 멀티: 메뉴가 열려 있으면 가만히 서 있음
+      net.sendCmd(paused ? { mx: 0, my: 0, a: me.a, fire: false } : cmd);
+      return;
+    }
     Sim.step(state, { [PID]: cmd });
     drainEvents();
+  }
+  function drainNet() {
+    for (const e of net.takeEvents()) {
+      R.onEvent(e, state);
+      A.onEvent(e, PID);
+      uiEvent(e);
+    }
+  }
+  // 내가 죽었고 동료가 살아 있으면 동료를 따라다니며 관전
+  function updateWatch() {
+    const me = state.players[PID];
+    if (!me || me.alive || Sim.isOver(state)) { if (watchId) { watchId = null; R.setLocal(PID); } return; }
+    const w = watchId && state.players[watchId];
+    if (w && w.alive) return;
+    watchId = Object.keys(state.players).sort().find((id) => id !== PID && state.players[id].alive) || null;
+    R.setLocal(watchId || PID);
+    if (watchId) banner(`관전 중: ${state.players[watchId].name}<small>동료가 살아남으면 함께 탈출한 것으로 칩니다</small>`, "", 3000);
   }
 
   function drainEvents() {
@@ -170,7 +221,11 @@
       case "boss": setTimeout(() => banner("알파 좀비 출현!<small>정면에서 돌진을 피하라</small>", "red", 2600), 2500); break;
       case "bossdie": banner("알파 좀비 처치!", "green"); break;
       case "won": banner("탈출 성공!", "green", 3000); break;
-      case "pdie": if (e.pid === PID) banner("사망", "red", 3000); break;
+      case "pdie":
+        if (e.pid === PID) banner("사망", "red", 3000);
+        else if (net && state.players[e.pid]) toast(`💀 ${state.players[e.pid].name} 사망`, "red");
+        break;
+      case "pleft": toast(`🚪 ${e.name} 님이 나갔다`, "red"); break;
       case "wbreak": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name}이(가) 부서졌다!`, "red"); break;
       case "invfull": if (e.pid === PID) toast("가방이 가득 찼다", "red"); break;
       case "loot": if (e.pid === PID) toast(e.k ? `${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name} 획득` : "📦 모두 가져갔다"); if (invOpen) later(); break;
@@ -213,6 +268,10 @@
     const multi = here && ((here.floors || 1) > 1 || here.basement !== undefined);
     setText("loc", here ? "📍 " + here.name + (multi ? ` · ${EFD.World.floorName(here, me.fl || 0)}` : "") : "");
     setText("kills", String(me.kills));
+    if (net) {
+      const alive = Object.values(state.players).filter((p) => p.alive).length, all = Object.keys(state.players).length;
+      setText("netInfo", `${net.open ? "📶 " + net.rtt + "ms" : "⚠️ 연결 끊김"} · 생존 ${alive}/${all}`);
+    }
     setText("scrap", String(state.scrap));
 
     if (state.phase === "escape" || state.phase === "won") {
@@ -498,6 +557,7 @@
   function setPause(v) {
     if (mode !== "play" || !state || Sim.isOver(state)) return;
     paused = v;
+    $("pauseTitle").textContent = net ? "메뉴 (게임은 계속 진행 중)" : "일시정지";
     $("pause").hidden = !v;
     if (v) {
       I.releaseAll();
@@ -512,7 +572,7 @@
   $("optAuto").onchange = (e) => { save.settings.autoAim = e.target.checked; store(); };
   $("btnResume").onclick = () => { A.ui(); setPause(false); };
   $("btnRestart").onclick = () => { A.ui(); $("pause").hidden = true; startRun(); };
-  $("btnQuit").onclick = () => { A.ui(); $("pause").hidden = true; paused = false; finishRun(true); };
+  $("btnQuit").onclick = () => { A.ui(); $("pause").hidden = true; paused = false; if (net) net.leave(); finishRun(true); };
   $("btnPause").onclick = () => setPause(true);
   I.onPadPause = () => setPause(!paused);
   I.onPadMap = () => toggleMap();
@@ -527,7 +587,11 @@
     A.ui();
   }
   $("btnMap").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); toggleMap(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden && mode === "play" && !paused) setPause(true); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden || mode !== "play") return;
+    if (net) { net.sendCmd({ mx: 0, my: 0, a: 0, fire: false }); net.flush(); } // 탭을 떠나면 캐릭터를 멈춤
+    if (!paused) setPause(true);
+  });
 
   window.addEventListener("keydown", (e) => {
     if (mode === "play" && e.code === "KeyM") toggleMap();
@@ -560,6 +624,7 @@
     if (won) { b.wins++; b.fastest = b.fastest ? Math.min(b.fastest, state.time) : state.time; }
     store();
 
+    $("btnAgain").textContent = net ? "대기실로" : "다시 출격";
     $("resTitle").textContent = won ? "탈출 성공" : quit ? "후퇴" : "사망";
     $("resTitle").style.color = won ? "var(--green)" : "var(--blood)";
     $("resSub").textContent = won ? "구조 트럭이 모래폭풍 속으로 사라진다. 이번엔 살아남았다." :
@@ -611,7 +676,7 @@
   $("btnShopBack").onclick = () => { A.ui(); if (mode === "over") show("result"); else toTitle(); };
   $("btnHow").onclick = () => { A.unlock(); A.ui(); show("howto"); };
   $("btnHowBack").onclick = () => { A.ui(); toTitle(); };
-  $("btnAgain").onclick = () => { A.ui(); startRun(); };
+  $("btnAgain").onclick = () => { A.ui(); if (net) openLobby(); else startRun(); };
   $("btnResTitle").onclick = () => { A.ui(); toTitle(); };
   $("btnFull").onclick = () => {
     A.unlock();
@@ -635,6 +700,81 @@
     return `<div><i style="background:${z.color}"></i><b>${z.name}</b><br><span style="color:var(--dim)">${tip}</span></div>`;
   }).join("");
 
+  // ── 멀티플레이 대기실 ─────────────────────────────────
+  function lobMsg(msg, bad) { $("lobMsg").textContent = msg || ""; $("lobMsg").style.color = bad ? "#ff8a6a" : ""; }
+  function serverUrl() { return (save.settings.server || "").trim() || EFD.Net.defaultUrl(); }
+  function openLobby() {
+    A.unlock();
+    mode = "title"; state = null;
+    document.body.classList.remove("playing");
+    $("hud").hidden = true;
+    if (!save.settings.name) { save.settings.name = "생존자" + Math.floor(10 + Math.random() * 90); store(); }
+    $("lobName").value = save.settings.name;
+    $("lobServer").value = save.settings.server || "";
+    $("lobServer").placeholder = EFD.Net.defaultUrl();
+    show("lobby");
+    A.bgm("menu");
+    if (!net || !net.open) connectNet();
+    drawLobby();
+  }
+  function connectNet() {
+    if (net) net.close();
+    lobMsg("서버에 연결 중…");
+    const n = (net = EFD.Net.connect(serverUrl(), { name: save.settings.name, meta: save.meta }));
+    n.name = save.settings.name;
+    n.on("hi", () => { if (net === n) { lobMsg(""); drawLobby(); } });
+    n.on("room", () => { if (net === n) drawLobby(); });
+    n.on("left", () => { if (net === n) drawLobby(); });
+    n.on("err", (m) => { if (net === n) lobMsg(m.msg, true); });
+    n.on("close", (m) => {
+      if (net !== n) return;
+      if (mode === "play") { banner("연결 끊김<small>" + m.msg + "</small>", "red", 4000); finishRun(true); }
+      lobMsg(m.msg + " (서버 주소: " + n.url + ")", true);
+      drawLobby();
+    });
+    n.on("start", (m) => {
+      if (net !== n) return;
+      state = m.state; PID = m.pid;
+      lobMsg("");
+      beginPlay();
+    });    drawLobby();
+  }
+  function drawLobby() {
+    const r = net && net.room, ok = net && net.open && net.you;
+    $("lobConnect").hidden = !!r;
+    $("lobRoom").hidden = !r;
+    $("btnCreate").disabled = $("btnJoin").disabled = !ok;
+    $("btnRetry").hidden = !!ok;
+    if (!r) return;
+    $("lobCodeShow").textContent = r.code;
+    $("lobList").innerHTML = r.players.map((p) =>
+      `<li>${p.host ? "👑" : "🙂"} ${p.name.replace(/[<>&]/g, "")}${p.id === net.you ? " <small>(나)</small>" : ""}</li>`).join("") +
+      `<li class="emp">${r.players.length < 4 ? `빈자리 ${4 - r.players.length}` : "가득 참"}</li>`;
+    const host = r.host === net.you;
+    $("btnLobStart").hidden = !host;
+    $("lobWait").hidden = host;
+    $("lobWait").textContent = r.started ? "게임 진행 중… 끝나면 다음 판에 같이 할 수 있어요" : "방장이 시작하길 기다리는 중…";
+    $("btnLobStart").disabled = r.started;
+  }
+  $("lobName").onchange = (e) => {
+    save.settings.name = e.target.value.replace(/[<>&"'`]/g, "").trim().slice(0, 12) || save.settings.name; store();
+    if (net && !net.room && net.name !== save.settings.name) connectNet(); // 이름은 접속할 때 보내므로 다시 접속
+  };
+  $("lobServer").onchange = (e) => { save.settings.server = e.target.value.trim(); store(); connectNet(); };
+  $("btnRetry").onclick = () => { A.ui(); connectNet(); };
+  $("btnCreate").onclick = () => { A.ui(); lobMsg(""); net.create(); };
+  $("btnJoin").onclick = () => {
+    A.ui();
+    const code = $("lobCode").value.trim().toUpperCase();
+    if (code.length !== 4) { lobMsg("방 코드 4글자를 입력해 주세요.", true); return; }
+    lobMsg(""); net.join(code);
+  };
+  $("lobCode").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnJoin").click(); });
+  $("btnLobStart").onclick = () => { A.ui(); net.start(); };
+  $("btnLobLeave").onclick = () => { A.ui(); net.leave(); };
+  $("btnLobBack").onclick = () => { A.ui(); toTitle(); };
+  $("btnMulti").onclick = () => { A.ui(); openLobby(); };
+
   // ── 시작 ──────────────────────────────────────────────
   R.init($("game"));
   I.init($("game"));
@@ -642,5 +782,5 @@
   requestAnimationFrame(frame);
 
   // 디버그/테스트용 (브라우저 콘솔에서 EFD.debug.state 로 확인 가능)
-  EFD.debug = { get state() { return state; }, startRun, save };
+  EFD.debug = { get state() { return state; }, get net() { return net; }, get pid() { return PID; }, startRun, save };
 })();

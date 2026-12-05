@@ -1,0 +1,15 @@
+{
+  "name": "dead-run",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Escape from Death: 데드 런 — 멀티플레이 서버",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node tools/sim-test.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

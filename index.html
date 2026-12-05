@@ -216,6 +216,17 @@ body.touch .card .key{display:none}
 .set{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0;font-size:14px}
 .set input[type=range]{width:55%}
 .set input[type=checkbox]{width:20px;height:20px}
+.txt{background:#1b1510;border:2px solid var(--line);color:#f3e6cf;font:inherit;font-size:15px;padding:6px 8px;width:170px;border-radius:0}
+.txt:focus{outline:none;border-color:var(--amber)}
+.txt.code{width:80px;text-transform:uppercase;letter-spacing:3px;font-weight:900;text-align:center}
+.roomcode{text-align:center;font-size:14px;color:var(--dim);margin-top:6px}
+.roomcode b{display:block;font-size:44px;letter-spacing:10px;color:var(--amber);user-select:all}
+#lobList{list-style:none;padding:0;margin:0 0 10px}
+#lobList li{padding:7px 10px;border:1px solid var(--line);margin:4px 0;font-weight:700}
+#lobList li.emp{color:var(--dim);font-weight:400;border-style:dashed}
+.srv{font-size:12px;color:var(--dim);margin:10px 0}
+.srv .txt{width:100%;margin-top:6px;font-size:13px}
+#netInfo{font-size:11px;color:var(--dim);margin-top:2px}
 
 @media (max-height:520px){
   h1{font-size:28px}h1 small{font-size:13px}
@@ -240,7 +251,7 @@ body.touch .card .key{display:none}
       <div id="bossbar" hidden>알파 좀비<div><i id="bossfill"></i></div></div>
       <div id="escbar" hidden><span id="esclabel">탈출 지점으로!</span><div><i id="escfill"></i></div></div>
     </div>
-    <div class="hudr"><div>💀 <span id="kills">0</span></div><div>⚙️ <span id="scrap">0</span></div></div>
+    <div class="hudr"><div>💀 <span id="kills">0</span></div><div>⚙️ <span id="scrap">0</span></div><div id="netInfo" hidden></div></div>
   </div>
   <div id="dashcd"><i id="dashfill"></i></div>
   <div id="pickHint"></div>
@@ -266,7 +277,7 @@ body.touch .card .key{display:none}
 <!-- ── 일시정지 ── -->
 <div id="pause" class="screen dim" hidden>
   <div class="panel">
-    <h2>일시정지</h2>
+    <h2 id="pauseTitle">일시정지</h2>
     <div class="set">효과음 <input type="range" id="volSfx" min="0" max="1" step="0.05"></div>
     <div class="set">배경음악 <input type="range" id="volBgm" min="0" max="1" step="0.05"></div>
     <div class="set">자동 조준 (터치/패드) <input type="checkbox" id="optAuto"></div>
@@ -282,11 +293,36 @@ body.touch .card .key{display:none}
     <h1>ESCAPE<br>FROM DEATH<small>데 드 런</small></h1>
     <p class="sub">모래폭풍 너머, 좀비가 점령한 사막 도시. 집과 마트, 상가 골목을 누비며 10번의 습격을 버티고 구조 트럭까지 살아서 도착하라.<br>체력은 단 3칸. 죽으면 처음부터.</p>
     <button class="btn main" id="btnStart">출격</button>
+    <button class="btn" id="btnMulti">멀티플레이 <small style="color:var(--amber)">알파</small></button>
     <button class="btn" id="btnShop">영구 강화 <span id="titleScrap"></span></button>
     <button class="btn" id="btnHow">조작법 · 좀비 도감</button>
     <button class="btn" id="btnFull">전체 화면</button>
     <div class="note" id="bestLine"></div>
     <div id="rotateHint" hidden>📱 가로 화면으로 돌리면 더 넓게 보여요</div>
+  </div>
+</div>
+
+<!-- ── 멀티플레이 대기실 ── -->
+<div id="lobby" class="screen" hidden>
+  <div class="panel">
+    <h2>멀티플레이 <small style="font-size:13px;color:var(--dim)">알파 · 최대 4명 협동</small></h2>
+    <div class="set">닉네임 <input id="lobName" class="txt" maxlength="12" autocomplete="off"></div>
+    <div id="lobConnect">
+      <button class="btn main" id="btnCreate">방 만들기</button>
+      <div class="set">방 코드로 참가 <span><input id="lobCode" class="txt code" maxlength="4" placeholder="ABCD" autocomplete="off"><button class="btn small" id="btnJoin">참가</button></span></div>
+    </div>
+    <div id="lobRoom" hidden>
+      <div class="roomcode">방 코드 <b id="lobCodeShow"></b></div>
+      <p class="sub" style="text-align:center;margin:4px 0 8px">친구에게 이 코드를 알려 주세요</p>
+      <ul id="lobList"></ul>
+      <button class="btn main" id="btnLobStart">출격</button>
+      <div class="note" id="lobWait"></div>
+      <button class="btn" id="btnLobLeave">방 나가기</button>
+    </div>
+    <div class="note" id="lobMsg"></div>
+    <button class="btn small" id="btnRetry" hidden>다시 연결</button>
+    <details class="srv"><summary>서버 주소 (보통은 비워 두세요)</summary><input id="lobServer" class="txt" autocomplete="off" spellcheck="false"></details>
+    <button class="btn" id="btnLobBack">돌아가기</button>
   </div>
 </div>
 
@@ -355,6 +391,7 @@ body.touch .card .key{display:none}
 <script src="js/config.js"></script>
 <script src="js/world.js"></script>
 <script src="js/sim.js"></script>
+<script src="js/net.js"></script>
 <script src="js/input.js"></script>
 <script src="js/render.js"></script>
 <script src="js/audio.js"></script>

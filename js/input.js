@@ -32,6 +32,7 @@ EFD.Input = (function () {
   function init(canvas) {
     window.addEventListener("keydown", (e) => {
       if (e.repeat) return;
+      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; // 닉네임·방 코드 입력 중엔 게임 조작 아님
       const k = e.code;
       keys.add(k);
       if (k === "Space" || k === "ShiftLeft" || k === "ShiftRight") dashLatch = true;

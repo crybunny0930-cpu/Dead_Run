@@ -1096,8 +1096,10 @@ EFD.World = (function () {
 
   // ── 충돌용 공간 색인 (장애물을 128px 칸에 나눠 담음) ─────────
   const IC = 128;
-  let ix = null;
+  // 찾기 목록은 state마다 따로 (서버 한 대에서 여러 방이 동시에 돌아가도 섞이지 않게)
+  const IXS = new WeakMap();
   function index(s) {
+    let ix = IXS.get(s);
     if (ix && ix.o === s.obstacles && ix.r === s.rects && ix.st === s.stairs) return ix;
     const cols = Math.ceil(C.WORLD_W / IC), rows = Math.ceil(C.WORLD_H / IC);
     const cells = Array.from({ length: cols * rows }, () => ({ c: [], r: [], st: [] }));
@@ -1111,6 +1113,7 @@ EFD.World = (function () {
     s.rects.forEach((r) => { const b = wb(r); put(b.x, b.y, b.x + b.w, b.y + b.h, (cell) => cell.r.push(r)); });
     (s.stairs || []).forEach((r) => { const b = wb(r); put(b.x, b.y, b.x + b.w, b.y + b.h, (cell) => cell.st.push(r)); });
     ix = { o: s.obstacles, r: s.rects, st: s.stairs, cols, rows, cells, nav: null };
+    IXS.set(s, ix);
     buildNav(s, ix);
     return ix;
   }

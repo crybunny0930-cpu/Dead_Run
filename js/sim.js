@@ -356,41 +356,10 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   // ── 플레이어 ───────────────────────────────────────────
   function updatePlayer(s, p, inp) {
     if (!p.alive) return;
-    const st = p.st, P = C.PLAYER;
     p.iframe = Math.max(0, p.iframe - DT);
     p.hurt = Math.max(0, p.hurt - DT);
-    p.dashCd = Math.max(0, p.dashCd - DT);
     p.fireCd = Math.max(0, p.fireCd - DT);
-
-
-    if (typeof inp.a === "number" && isFinite(inp.a)) p.a = inp.a;
-
-    let mx = +inp.mx || 0, my = +inp.my || 0;
-    const ml = Math.hypot(mx, my);
-    if (ml > 1) { mx /= ml; my /= ml; }
-
-    if (inp.dash && p.dashCd <= 0 && p.dashT <= 0) {
-      let dx = mx, dy = my;
-      if (Math.hypot(dx, dy) < 0.2) { dx = Math.cos(p.a); dy = Math.sin(p.a); }
-      const dl = Math.hypot(dx, dy);
-      p.ddx = dx / dl; p.ddy = dy / dl;
-      p.dashT = P.dashTime;
-      p.dashCd = st.dashCd;
-      p.iframe = Math.max(p.iframe, P.dashTime + 0.08);
-      ev(s, { t: "dash", pid: p.id, x: p.x, y: p.y });
-    }
-
-    let vx, vy;
-    if (p.dashT > 0) {
-      p.dashT -= DT;
-      vx = p.ddx * P.dashSpeed; vy = p.ddy * P.dashSpeed;
-    } else {
-      const slow = inp.fire && p.reloadT <= 0 ? 0.88 : 1; // 쏘는 중엔 살짝 느려짐
-      vx = mx * st.moveSpeed * slow; vy = my * st.moveSpeed * slow;
-    }
-    p.x += vx * DT; p.y += vy * DT;
-    pushOutObstacles(s, p);
-    if (EFD.World.stairs(s, p)) ev(s, { t: "floor", pid: p.id, fl: p.fl, x: p.x, y: p.y });
+    movePlayer(s, p, inp, false);
 
     updateStatus(s, p);
     // 가방 조작 (하단 바 고르기 · 칸 바꾸기 · 쓰기 · 버리기)
@@ -441,6 +410,40 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       } else if ((d.t === "food" || d.t === "med") && press && p.useT <= 0) consume(s, p, p.sel);
       else if (d.t === "build" && press && p.fireCd <= 0) { placeBuild(s, p, p.sel); p.fireCd = 0.3; }
     }
+  }
+
+  /** 이동·대시·계단 (멀티플레이 땐 내 화면에서도 이 함수로 미리 움직여 봄 = 예측) */
+  function movePlayer(s, p, inp, predict) {
+    const st = p.st, P = C.PLAYER;
+    p.dashCd = Math.max(0, p.dashCd - DT);
+    if (typeof inp.a === "number" && isFinite(inp.a)) p.a = inp.a;
+
+    let mx = +inp.mx || 0, my = +inp.my || 0;
+    const ml = Math.hypot(mx, my);
+    if (ml > 1) { mx /= ml; my /= ml; }
+
+    if (inp.dash && p.dashCd <= 0 && p.dashT <= 0) {
+      let dx = mx, dy = my;
+      if (Math.hypot(dx, dy) < 0.2) { dx = Math.cos(p.a); dy = Math.sin(p.a); }
+      const dl = Math.hypot(dx, dy);
+      p.ddx = dx / dl; p.ddy = dy / dl;
+      p.dashT = P.dashTime;
+      p.dashCd = st.dashCd;
+      p.iframe = Math.max(p.iframe, P.dashTime + 0.08);
+      if (!predict) ev(s, { t: "dash", pid: p.id, x: p.x, y: p.y });
+    }
+
+    let vx, vy;
+    if (p.dashT > 0) {
+      p.dashT -= DT;
+      vx = p.ddx * P.dashSpeed; vy = p.ddy * P.dashSpeed;
+    } else {
+      const slow = inp.fire && p.reloadT <= 0 ? 0.88 : 1; // 쏘는 중엔 살짝 느려짐
+      vx = mx * st.moveSpeed * slow; vy = my * st.moveSpeed * slow;
+    }
+    p.x += vx * DT; p.y += vy * DT;
+    pushOutObstacles(s, p);
+    if (EFD.World.stairs(s, p) && !predict) ev(s, { t: "floor", pid: p.id, fl: p.fl, x: p.x, y: p.y });
   }
 
   /** 배고픔·목마름: 시간이 지나면 줄고, 0이면 체력이 깎임 */
@@ -1298,6 +1301,8 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     gunStats: (p, it) => gunStats(p, C.ITEMS[it.k], it),
     canCraft: (s, p, r) => canCraft(s, p, r),
     nearBench: (s, p) => nearBench(s, p),
+    /** 멀티플레이 예측용: 내 캐릭터의 이동만 1틱 진행 (소리·효과 없음) */
+    predictMove: (s, p, inp) => { if (p.alive) movePlayer(s, p, inp || {}, true); },
   };
 })();
 
