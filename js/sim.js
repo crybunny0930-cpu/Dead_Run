@@ -48,9 +48,11 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       rng: (opts.seed >>> 0) || 1,
       tick: 0,
       time: 0,
-      phase: "wave",          // wave | break | escape | won | lost
-      wave: 0,                // 0부터 시작 (화면에는 +1 해서 표시)
-      phaseT: C.WAVES[0].duration,
+      phase: "calm",          // calm(고요한 시간) | wave | escape | won | lost
+      wave: 0,                // 다음(또는 지금) 웨이브 번호, 0부터 (화면에는 +1 해서 표시)
+      phaseT: C.CALM.first,
+      warned: false,
+      roamAcc: 0,
       spawnAcc: 0,
       nextId: 1,
       players: {},
@@ -77,7 +79,10 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       const off = list.length > 1 ? 40 : 0;
       s.players[pl.id] = makePlayer(s, pl, C.WORLD_W / 2 + Math.cos(ang) * off, C.WORLD_H / 2 + Math.sin(ang) * off);
     });
-    ev(s, { t: "wave", n: 1 });
+    // 처음부터 방황하는 좀비를 채워 둠
+    for (let i = 0; i < C.CALM.roam * 2; i++) { s.roamAcc = 1; updateRoamers(s, 1); }
+    s.roamAcc = 0;
+    ev(s, { t: "calm", n: 1, first: true });
     return s;
   }
 
@@ -717,6 +722,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       });
     }
     p.shots++;
+    makeNoise(s, p.x, p.y, p.fl || 0, d.noise || 0.5);
     ev(s, { t: "shot", pid: p.id, x: mx, y: my, a: p.a, k: p.inv[p.sel].k });
   }
 
@@ -746,6 +752,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     EFD.World.rectsNear(s, fx, fy, reach * 0.4, fl, (q) => { if (!obj && q.hp && !q.dead) obj = q; });
     if (obj) { damageObject(s, obj, dmg, p.id); hitAny = true; }
     p.swingT = 0.22;
+    if (hitAny) makeNoise(s, p.x, p.y, fl, d.noise || 0.12);
     p.shots++;
     if (hits.length) p.hits++;
     ev(s, { t: "swing", pid: p.id, x: p.x, y: p.y, a: p.a, reach, arc: d.arc, hit: hitAny, k: p.inv[p.sel] ? p.inv[p.sel].k : "fist", fl });
@@ -826,27 +833,86 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   function updateDirector(s) {
     const nP = Math.max(1, livingPlayers(s).length);
     const crowd = 1 + 0.6 * (nP - 1);
-    if (s.phase === "wave") {
+    const K = C.CALM;
+    if (s.phase === "calm" || s.phase === "wave") updateRoamers(s, crowd);
+    if (s.phase === "calm") {
+      // 고요한 시간: 웨이브까지 기다림 (필드엔 방황하는 좀비만)
+      s.phaseT -= DT;
+      if (!s.warned && s.phaseT <= K.warn) { s.warned = true; ev(s, { t: "incoming", n: s.wave + 1, sec: K.warn }); }
+      if (s.phaseT <= 0) {
+        s.phase = "wave";
+        s.phaseT = C.WAVES[s.wave].duration;
+        s.spawnAcc = 0;
+        ev(s, { t: "wave", n: s.wave + 1 });
+      }
+    } else if (s.phase === "wave") {
       const w = C.WAVES[s.wave];
       s.phaseT -= DT;
       s.spawnAcc += w.rate * crowd * DT;
-      while (s.spawnAcc >= 1) { s.spawnAcc -= 1; spawnEnemy(s, pickWeighted(s, w.mix)); }
+      while (s.spawnAcc >= 1) { s.spawnAcc -= 1; const e = spawnEnemy(s, pickWeighted(s, w.mix)); if (e) aggro(s, e, true); }
       if (s.phaseT <= 0) {
         if (s.wave >= C.WAVES.length - 1) startEscape(s);
-        else { s.phase = "break"; s.phaseT = C.BREAK_TIME; ev(s, { t: "break", n: s.wave + 1 }); }
-      }
-    } else if (s.phase === "break") {
-      s.phaseT -= DT;
-      if (s.phaseT <= 0) {
-        s.wave++;
-        s.phase = "wave";
-        s.phaseT = C.WAVES[s.wave].duration;
-        ev(s, { t: "wave", n: s.wave + 1 });
+        else {
+          ev(s, { t: "break", n: s.wave + 1 });
+          s.wave++;
+          s.phase = "calm"; s.phaseT = K.between; s.warned = false;
+          ev(s, { t: "calm", n: s.wave + 1 });
+        }
       }
     } else if (s.phase === "escape") {
       s.spawnAcc += C.ESCAPE.rate * crowd * DT;
-      while (s.spawnAcc >= 1) { s.spawnAcc -= 1; spawnEnemy(s, pickWeighted(s, C.ESCAPE.mix)); }
+      while (s.spawnAcc >= 1) { s.spawnAcc -= 1; const e = spawnEnemy(s, pickWeighted(s, C.ESCAPE.mix)); if (e) aggro(s, e, true); }
     }
+  }
+
+  /** 플레이어 주변 필드에 방황하는 좀비 수를 일정하게 유지 (너무 멀어진 방황 좀비는 조용히 사라지고 다시 채워짐) */
+  function updateRoamers(s, crowd) {
+    const K = C.CALM, ps = livingPlayers(s);
+    if (!ps.length) return;
+    const want = Math.round((K.roam + K.roamPerWave * s.wave) * crowd);
+    let n = 0;
+    for (const e of s.enemies) {
+      if (e.hunt || e.dead) continue;
+      if (s.tick % 30 === 0 && ps.every((p) => Math.hypot(p.x - e.x, p.y - e.y) > K.roamFar)) { e.dead = true; continue; }
+      n++;
+    }
+    if (n >= want) { s.roamAcc = 0; return; }
+    s.roamAcc += K.roamRate * DT;
+    if (s.roamAcc < 1) return;
+    s.roamAcc -= 1;
+    const p = ps[Math.floor(rnd(s) * ps.length)];
+    for (let i = 0; i < 12; i++) {
+      const a = rnd(s) * TAU, d = rrange(s, K.roamMinDist, K.roamMaxDist);
+      const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
+      const type = pickWeighted(s, K.roamMix), r = C.ENEMIES[type].r;
+      if (x < r || y < r || x > C.WORLD_W - r || y > C.WORLD_H - r) continue;
+      if (hitsObstacle(s, x, y, r + 4) || EFD.World.buildingAt(s, x, y, r)) continue;
+      if (ps.some((q) => Math.hypot(q.x - x, q.y - y) < K.roamMinDist)) continue;
+      spawnEnemy(s, type, x, y, 0);
+      return;
+    }
+  }
+
+  /** 좀비가 나를 알아챔 (wave = 웨이브 좀비는 끝까지 쫓아옴) */
+  function aggro(s, e, wave) {
+    if (!e.hunt) e.alertT = s.time;
+    e.hunt = true;
+    e.huntT = C.AGGRO.forget;
+    if (wave) e.wave = true;
+  }
+
+  /** 소리: 소음 지수 lvl만큼 퍼져서, 방황하던 좀비가 확률로 알아채고 몰려옴 */
+  function makeNoise(s, x, y, fl, lvl) {
+    if (lvl <= 0) return;
+    const A = C.AGGRO, R = A.radius * lvl;
+    forNear(x, y, R, (e) => {
+      if (e.dead || e.hunt) return;
+      const d = Math.hypot(e.x - x, e.y - y);
+      if (d > R) return;
+      let ch = lvl * (1 - d / R) * A.chance;
+      if ((e.fl || 0) !== (fl || 0)) ch *= 0.4; // 다른 층은 소리가 잘 안 들림
+      if (rnd(s) < ch) aggro(s, e, false);
+    });
   }
 
   function startEscape(s) {
@@ -906,6 +972,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       dx: 0, dy: 0, fuse: 0, sumT: 8,
       spd: cfg.speed * rrange(s, 0.9, 1.1),
     };
+    if (s.phase === "escape" || cfg.boss) { e.hunt = true; e.wave = true; e.huntT = 1e9; } // 탈출 단계·보스는 처음부터 쫓아옴
     s.enemies.push(e);
     return e;
   }
@@ -917,7 +984,36 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     const p = nearestPlayer(s, e.x, e.y, e.fl, false);
     const same = p && (p.fl || 0) === (e.fl || 0);
     let mvx = 0, mvy = 0, wx = 0, wy = 0, near = false;
-    if (p) {
+    // 눈으로 보기: 가까이 있으면 알아챔 (건물 안팎이 다르면 덜 보임)
+    if (p && same) {
+      const d = Math.hypot(p.x - e.x, p.y - e.y);
+      let sight = C.AGGRO.sight;
+      if (d < sight) {
+        const W = EFD.World;
+        if (W.buildingAt(s, p.x, p.y) !== W.buildingAt(s, e.x, e.y)) sight *= 0.5;
+        if (d < sight) aggro(s, e, false);
+      }
+    }
+    if (e.hunt && !e.wave) {
+      e.huntT -= DT;
+      if (e.huntT <= 0) { e.hunt = false; e.wt = 0; }
+    }
+    if (!e.hunt) {
+      // 방황: 가끔 방향을 바꾸며 천천히 걷거나 멈춰 섬
+      e.wt = (e.wt || 0) - DT;
+      if (e.wt <= 0) {
+        e.wt = rrange(s, 2, 6);
+        e.wa = rnd(s) < 0.3 ? null : rnd(s) * TAU;
+      }
+      if (e.wa !== null && e.wa !== undefined) {
+        const sp = e.spd * C.AGGRO.wander;
+        mvx = Math.cos(e.wa) * sp; mvy = Math.sin(e.wa) * sp;
+        // 막히면 다른 방향으로
+        if (hitsObstacle(s, e.x + Math.cos(e.wa) * (e.r + 8), e.y + Math.sin(e.wa) * (e.r + 8), 4, e.fl)) e.wa += Math.PI * rrange(s, 0.5, 1.5);
+        // 맵 가운데 쪽으로 (가장자리 절벽에 몰리지 않게)
+        if (s.bound && Math.hypot(e.x - s.bound.cx, e.y - s.bound.cy) > s.bound.rin * 0.9) e.wa = Math.atan2(s.bound.cy - e.y, s.bound.cx - e.x);
+      }
+    } else if (p) {
       const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
       const ux = dx / d, uy = dy / d;
       near = same && d < e.r + p.r + 40;
@@ -987,7 +1083,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     e.y += (mvy + e.ky) * DT;
     pushOutObstacles(s, e);
     if (EFD.World.stairs(s, e)) { e.stuck = 0; e.sx = e.x; e.sy = e.y; }
-    unstick(s, e, mvx, mvy, wx, wy, near);
+    if (e.hunt) unstick(s, e, mvx, mvy, wx, wy, near);
 
     // 접촉 피해 (폭탄 좀비는 폭발로만 피해, 같은 층만)
     if (p && (p.fl || 0) === (e.fl || 0) && e.type !== "bomber") {
@@ -1040,6 +1136,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   }
 
   function damageEnemy(s, e, dmg, nx, ny, kb, pid, crit) {
+    if (!e.hunt) aggro(s, e, false); // 맞으면 알아챔
     if (e.dead) return;
     const cfg = C.ENEMIES[e.type];
     e.hp -= dmg;
@@ -1072,6 +1169,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   function explode(s, x, y, R, dmgPlayer, dmgEnemy, pid, fl, walls) {
     fl = fl || 0;
     ev(s, { t: "explode", x, y, r: R, big: dmgPlayer > 0, fl });
+    makeNoise(s, x, y, fl, Math.min(1.4, R / 95));
     if (walls) {
       const n = EFD.World.breakWalls(s, x, y, R * 0.85, fl);
       if (n) ev(s, { t: "wallbreak", x, y, r: R, fl });

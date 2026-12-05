@@ -161,9 +161,11 @@
   function uiEvent(e) {
     switch (e.t) {
       case "wave":
-        banner(`웨이브 ${e.n}<small>${e.n === C.WAVES.length ? "마지막 습격이다. 버텨라!" : "놈들이 몰려온다"}</small>`, e.n === C.WAVES.length ? "red" : "");
+        banner(`웨이브 ${e.n}<small>${e.n === C.WAVES.length ? "마지막 습격이다. 버텨라!" : "놈들이 몰려온다"}</small>`, e.n === C.WAVES.length ? "red" : "red");
         break;
-      case "break": banner(`웨이브 ${e.n} 돌파<small>${C.BREAK_TIME}초 뒤 다음 습격</small>`, "", 2500); break;
+      case "break": banner(`웨이브 ${e.n} 돌파<small>잠시 조용해진다. 다음 습격까지 ${C.CALM.between}초 — 파밍하고 대비하라</small>`, "green", 3500); break;
+      case "calm": if (e.first) banner(`고요한 사막<small>첫 웨이브까지 ${C.CALM.first}초 · 건물을 뒤져 무기를 모아라. 총소리는 좀비를 부른다</small>`, "", 4500); break;
+      case "incoming": banner(`웨이브 ${e.n} 접근 중!<small>${e.sec}초 뒤 습격</small>`, "red", 2600); break;
       case "escape": banner(`구조 트럭 도착!<small>초록 화살표를 따라가 ${C.ESCAPE.holdTime}초 버텨라</small>`, "green", 4000); A.bgm("escape"); break;
       case "boss": setTimeout(() => banner("알파 좀비 출현!<small>정면에서 돌진을 피하라</small>", "red", 2600), 2500); break;
       case "bossdie": banner("알파 좀비 처치!", "green"); break;
@@ -218,9 +220,10 @@
       setText("timer", fmt(state.time));
       $("timer").className = "esc";
     } else {
-      setText("wave", `웨이브 ${state.wave + 1} / ${C.WAVES.length}${state.phase === "break" ? " 돌파" : ""}`);
+      const calm = state.phase === "calm";
+      setText("wave", calm ? `다음 웨이브 ${state.wave + 1}/${C.WAVES.length}` : `웨이브 ${state.wave + 1} / ${C.WAVES.length}`);
       setText("timer", fmt(state.phaseT));
-      $("timer").className = "";
+      $("timer").className = calm ? (state.phaseT <= C.CALM.warn ? "warn" : "calm") : "";
     }
 
     const boss = state.boss && state.enemies.find((e) => e.id === state.boss);
@@ -368,6 +371,7 @@
     else if (d.t === "wear") s += [d.def ? `막을 확률 +${Math.round(d.def * 100)}%` : "", d.bag ? `가방 +${d.bag}칸` : "", d.speed ? `이동 속도 +${Math.round((d.speed - 1) * 100)}%` : "", d.reload ? `재장전 -${Math.round((1 - d.reload) * 100)}%` : "", d.melee ? `근접 피해 +${Math.round((d.melee - 1) * 100)}%` : "", d.light ? "지하에서 더 멀리 보임" : ""].filter(Boolean).join(" · ");
     else if (d.t === "build") s += it.k === "spikes" ? "하단 바에 들고 클릭: 앞 바닥에 설치. 밟은 좀비에게 피해·감속" : it.k === "pbench" ? "하단 바에 들고 클릭: 앞에 설치. 근처에서 고급 제작 가능" : "하단 바에 들고 클릭: 앞에 가로로 설치. 좀비가 부수기 전까지 막아 줌";
     else if (d.t === "mod") s += `${d.desc} · ${d.for === "gun" ? "총·활" : d.for === "melee" ? "근접 무기" : "모든 무기"}에 장착`;
+    if (d.t === "gun" || d.t === "melee" || d.t === "throw") { const nz = d.noise !== undefined ? d.noise : 0.12; s += `<br>소음 <span style="color:${nz > 0.6 ? "#ff7a5a" : nz > 0.3 ? "#f0c04a" : "#8fd16a"}">${"●".repeat(Math.max(1, Math.round(nz * 5)))}${"○".repeat(5 - Math.max(1, Math.round(nz * 5)))}</span> <small style="color:var(--dim)">(클수록 멀리 있는 좀비가 몰려옴)</small>`; }
     if (d.dur) s += `<br>내구도 ${it.dur} / ${d.dur}`;
     // 무기 업그레이드 (개조 부품 장착)
     if ((d.t === "gun" || d.t === "melee") && from !== undefined) {
@@ -543,7 +547,7 @@
     setMap(false); setInv(false);
     const me = state.players[PID];
     const won = state.phase === "won";
-    const reached = state.phase === "escape" || won ? C.WAVES.length : state.wave + 1;
+    const reached = state.phase === "escape" || won ? C.WAVES.length : state.phase === "calm" ? state.wave : state.wave + 1;
     const fromKills = Math.round(state.scrap * 0.35);
     const fromWave = reached * 8;
     const fromWin = won ? 150 : 0;

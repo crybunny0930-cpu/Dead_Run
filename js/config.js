@@ -124,23 +124,24 @@ EFD.CONFIG = {
   //  cls: 사거리 (far 원거리 / mid 중거리 / near 근거리)
   //  dur: 내구도 (총은 쏠 때마다, 근접 무기는 휘두를 때마다 1씩 닳음. 0이 되면 부서짐)
   //  총: ammo 쓰는 탄약 / mag 탄창 / rate 초당 발사 / reload 재장전(초) / speed 탄속 / range 사거리 / spread 퍼짐 / pellets 한 번에 나가는 탄 수
+  //  noise: 소음 지수 (0 조용함 ~ 1 아주 시끄러움). 클수록 멀리 있는 좀비까지 몰려옴 (근접 무기는 0.12)
   //  근접: reach 닿는 거리 / arc 휘두르는 각도(라디안) / rate 초당 휘두르기 / kb 밀쳐내기
   //  음식: food 배고픔 회복 / water 목마름 회복 / hp 체력 회복
   //  max: 한 칸에 겹쳐 담을 수 있는 수
   ITEMS: {
-    pistol:   { name: "권총",       icon: "🔫", t: "gun", cls: "far", ammo: "a9",  dmg: 3,   rate: 4.5, mag: 12, reload: 1.1, speed: 900,  range: 620, spread: 0.05, pellets: 1, kb: 110, dur: 220, w: 9 },
-    smg:      { name: "기관단총",   icon: "🔫", t: "gun", cls: "far", ammo: "a9",  dmg: 2.2, rate: 11,  mag: 30, reload: 1.6, speed: 950,  range: 560, spread: 0.11, pellets: 1, kb: 70,  dur: 400, w: 4 },
-    shotgun:  { name: "산탄총",     icon: "🔫", t: "gun", cls: "far", ammo: "a12", dmg: 2.2, rate: 1.3, mag: 6,  reload: 2.0, speed: 820,  range: 420, spread: 0.07, pellets: 6, kb: 220, dur: 120, w: 4 },
-    rifle:    { name: "소총",       icon: "🔫", t: "gun", cls: "far", ammo: "a76", dmg: 9,   rate: 1.6, mag: 5,  reload: 1.8, speed: 1400, range: 900, spread: 0.01, pellets: 1, kb: 200, dur: 150, w: 3, pierce: 2 },
-    bow:      { name: "활",         icon: "🏹", t: "gun", cls: "mid", ammo: "arrow", dmg: 7, rate: 1.4, mag: 1, reload: 0.45, speed: 760, range: 520, spread: 0.02, pellets: 1, kb: 160, dur: 160, w: 4, pierce: 1, silent: true },
+    pistol:   { name: "권총",       icon: "🔫", t: "gun", noise: 0.55, cls: "far", ammo: "a9",  dmg: 3,   rate: 4.5, mag: 12, reload: 1.1, speed: 900,  range: 620, spread: 0.05, pellets: 1, kb: 110, dur: 220, w: 9 },
+    smg:      { name: "기관단총",   icon: "🔫", t: "gun", noise: 0.7, cls: "far", ammo: "a9",  dmg: 2.2, rate: 11,  mag: 30, reload: 1.6, speed: 950,  range: 560, spread: 0.11, pellets: 1, kb: 70,  dur: 400, w: 4 },
+    shotgun:  { name: "산탄총",     icon: "🔫", t: "gun", noise: 0.95, cls: "far", ammo: "a12", dmg: 2.2, rate: 1.3, mag: 6,  reload: 2.0, speed: 820,  range: 420, spread: 0.07, pellets: 6, kb: 220, dur: 120, w: 4 },
+    rifle:    { name: "소총",       icon: "🔫", t: "gun", noise: 1, cls: "far", ammo: "a76", dmg: 9,   rate: 1.6, mag: 5,  reload: 1.8, speed: 1400, range: 900, spread: 0.01, pellets: 1, kb: 200, dur: 150, w: 3, pierce: 2 },
+    bow:      { name: "활",         icon: "🏹", t: "gun", noise: 0.08, cls: "mid", ammo: "arrow", dmg: 7, rate: 1.4, mag: 1, reload: 0.45, speed: 760, range: 520, spread: 0.02, pellets: 1, kb: 160, dur: 160, w: 4, pierce: 1, silent: true },
     spear:    { name: "창",         icon: "🔱", t: "melee", cls: "mid", dmg: 6,  reach: 92, arc: 0.55, rate: 1.6, kb: 240, dur: 90,  w: 4 },
     pipe:     { name: "쇠파이프",   icon: "🪛", t: "melee", cls: "mid", dmg: 5,  reach: 74, arc: 1.3,  rate: 1.7, kb: 300, dur: 110, w: 5 },
     bat:      { name: "야구 방망이", icon: "🏏", t: "melee", cls: "near", dmg: 5, reach: 58, arc: 1.6,  rate: 2.0, kb: 320, dur: 80,  w: 6 },
     knife:    { name: "칼",         icon: "🔪", t: "melee", cls: "near", dmg: 4, reach: 44, arc: 1.1,  rate: 3.4, kb: 90,  dur: 140, w: 7 },
     axe:      { name: "도끼",       icon: "🪓", t: "melee", cls: "near", dmg: 9, reach: 56, arc: 1.4,  rate: 1.3, kb: 260, dur: 70,  w: 4 },
     fist:     { name: "맨주먹",     icon: "✊", t: "melee", cls: "near", dmg: 1.5, reach: 38, arc: 1.2, rate: 2.6, kb: 150, w: 0 }, // 빈 칸일 때 (줍거나 떨어지지 않음)
-    grenade:  { name: "수류탄",     icon: "💣", t: "throw", cls: "mid", dmg: 40, blast: 120, throwDist: 420, fuse: 1.1, max: 4, w: 4 },
-    molotov:  { name: "화염병",     icon: "🍾", t: "throw", cls: "mid", dmg: 22, blast: 95,  throwDist: 380, fuse: 0,   max: 4, w: 3 },
+    grenade:  { name: "수류탄",     icon: "💣", t: "throw", cls: "mid", noise: 1.3, dmg: 40, blast: 120, throwDist: 420, fuse: 1.1, max: 4, w: 4 },
+    molotov:  { name: "화염병",     icon: "🍾", t: "throw", cls: "mid", noise: 0.5, dmg: 22, blast: 95,  throwDist: 380, fuse: 0,   max: 4, w: 3 },
     a9:       { name: "9mm 탄",     icon: "🟡", t: "ammo", max: 90, pack: [10, 24], w: 12 },
     a12:      { name: "산탄",       icon: "🔴", t: "ammo", max: 40, pack: [4, 10],  w: 7 },
     a76:      { name: "소총탄",     icon: "🟠", t: "ammo", max: 40, pack: [4, 10],  w: 6 },
@@ -287,7 +288,30 @@ EFD.CONFIG = {
     { duration: 40, rate: 3.6, mix: { walker: 2, runner: 3, bomber: 1.6, spitter: 1.5, brute: 1 } },
     { duration: 42, rate: 4.2, mix: { walker: 2, runner: 3.5, bomber: 2, spitter: 1.6, brute: 1.2 } },
   ],
-  BREAK_TIME: 5,              // 웨이브 사이 쉬는 시간(초)
+  // ── 웨이브 주기 ──────────────────────────────────────
+  //  웨이브는 정해진 주기로만 옴. 그 사이(고요한 시간)엔 필드에 좀비 몇 마리만 방황함
+  CALM: {
+    first: 120,               // 게임 시작 후 첫 웨이브까지(초) — 이 동안 파밍
+    between: 80,              // 웨이브가 끝나고 다음 웨이브까지(초)
+    warn: 15,                 // 웨이브 몇 초 전에 경고할지
+    roam: 26,                 // 플레이어 주변 필드를 방황하는 좀비 수 (웨이브마다 +roamPerWave)
+    roamPerWave: 3,
+    roamRate: 0.5,            // 모자라면 초당 몇 마리씩 채울지
+    roamMix: { walker: 7, runner: 1.5, bomber: 0.5, spitter: 0.5 },
+    roamMinDist: 900,         // 플레이어에게서 roamMinDist~roamMaxDist 떨어진 곳에 생김 (눈앞에 갑자기 생기지 않게)
+    roamMaxDist: 2200,
+    roamFar: 3200,            // 이보다 멀어진 방황 좀비는 사라짐 (다시 플레이어 근처에 채워짐)
+  },
+  // ── 어그로 (좀비가 나를 알아채는 것) ─────────────────────
+  //  방황하는 좀비는 나를 보거나(sight) 소리를 들으면 쫓아옴.
+  //  무기의 noise(소음 지수)가 클수록 소리가 멀리 퍼지고(radius × noise), 알아챌 확률도 높음
+  AGGRO: {
+    sight: 300,               // 이 거리 안에서 나를 보면 바로 쫓아옴 (건물 안팎이 다르면 절반)
+    radius: 1100,             // 소음 지수 1일 때 소리가 퍼지는 거리
+    chance: 1.4,              // 알아챌 확률 = noise × (1 - 거리/퍼지는 거리) × chance
+    forget: 20,               // 나를 놓치고 이 시간(초)이 지나면 다시 방황
+    wander: 0.38,             // 방황할 때 속도 (원래 속도에 곱함)
+  },
   // 웨이브가 지날수록 좀비 체력이 늘어남 (웨이브당 +%)
   HP_SCALE_PER_WAVE: 0.12,
 

@@ -1479,6 +1479,13 @@ EFD.Render = (function () {
 
   function drawEnemy(e, state) {
     const cfg = C.ENEMIES[e.type];
+    // 나를 알아챈 순간 머리 위에 "!"
+    if (e.alertT !== undefined && state.time - e.alertT < 1.4) {
+      const k = state.time - e.alertT, y = e.y - e.r - 14 - Math.min(6, k * 30);
+      ctx.font = "900 18px sans-serif"; ctx.textAlign = "center";
+      ctx.fillStyle = `rgba(0,0,0,${0.6 * (1 - k / 1.4)})`; ctx.fillText("!", e.x + 1, y + 1);
+      ctx.fillStyle = `rgba(255,70,50,${1 - k / 1.4})`; ctx.fillText("!", e.x, y);
+    }
     // 가장 가까운 플레이어 쪽을 바라봄
     let face = 0, best = 1e12;
     for (const id in state.players) {
@@ -1487,6 +1494,7 @@ EFD.Render = (function () {
       const d = (p.x - e.x) ** 2 + (p.y - e.y) ** 2;
       if (d < best) { best = d; face = Math.atan2(p.y - e.y, p.x - e.x); }
     }
+    if (!e.hunt && e.wa !== null && e.wa !== undefined) face = e.wa; // 방황 중엔 걷는 쪽을 봄
     if (e.st === "charge") face = Math.atan2(e.dy, e.dx);
     const wob = Math.sin(t * 8 + e.id) * 0.12;
     ctx.save();

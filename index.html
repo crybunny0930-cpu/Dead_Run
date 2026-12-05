@@ -64,9 +64,11 @@ h2{margin:0 0 12px;font-size:22px;color:var(--amber)}
 #hp .e{opacity:.25;filter:grayscale(1)}
 .lv{font-weight:800;font-size:13px;color:var(--amber);text-shadow:0 1px 2px #000}
 .hudc{text-align:center;text-shadow:0 2px 3px #000}
-#wave{font-weight:900;font-size:16px;letter-spacing:1px}
+#wave{font-weight:900;font-size:16px;letter-spacing:1px;white-space:nowrap}
 #timer{font:800 22px/1 monospace;color:var(--amber)}
 #timer.esc{color:var(--green)}
+#timer.calm{color:#9fd8ff}
+#timer.warn{color:#ff5a4a;animation:blink .5s infinite alternate}
 .hudr div{font-weight:800;font-size:14px;text-shadow:0 1px 2px #000}
 #xpbar{position:fixed;left:0;right:0;top:0;height:5px;background:#0008}
 #xpfill{display:block;height:100%;width:0;background:linear-gradient(90deg,#5cd67a,#b8ff8a);transition:width .15s}
@@ -322,6 +324,8 @@ body.touch .card .key{display:none}
     <div class="zlist" id="zlist"></div>
     <p class="sub">💡 폭탄 좀비는 죽을 때도 터집니다. 가까이서 쏘지 마세요. 대시 중엔 무적이니 포위되면 대시로 빠져나가세요. 건물에 숨어도 좀비는 문을 찾아옵니다. 문을 닫아 두면 좀비가 두드려 부술 때까지 버틸 수 있어요 (문은 총으로도 부서집니다). 지붕 아래 좀비는 들어가기 전까지 보이지 않아요.</p>
     <p class="sub">🚪 <b>문</b>은 지붕 가장자리의 <b>줄무늬 차양과 ▲ 화살표</b>로 표시됩니다 (빨간 차양 = 정문, 파란 차양 = 뒷문). 지도(M)에서는 흰 점이 문입니다. 문은 처음엔 닫혀 있고 <b>E</b>로 엽니다.<br>
+    🌙 웨이브는 <b>정해진 주기</b>로만 옵니다 (첫 웨이브 2분 뒤, 그 뒤로는 웨이브가 끝나고 80초마다). 그 사이엔 좀비 몇 마리만 필드를 방황해요.
+    방황하는 좀비는 <b>나를 보거나 소리를 들으면</b> 쫓아옵니다. 총소리가 클수록(산탄총·소총 > 기관단총 > 권총 > 활·근접 무기) 멀리 있는 좀비까지 몰려옵니다. 머리 위 <b style="color:#ff5a4a">!</b>는 나를 알아챈 좀비입니다.<br>
     🏜️ 맵 가장자리는 <b>절벽</b>이라 넘어갈 수 없습니다.<br>
     🏠 <b>▲ 계단</b>(노란 화살표)은 위층으로, <b>▼ 계단</b>(파란 화살표)은 아래층·지하로 갑니다. 몇몇 집·마트·큰 가게에는 <b>지하실</b>이 있어요 (어두우니 조심). 좀비도 계단을 타고 따라옵니다.<br>
     🎒 <b>파밍</b>: 건물 안에는 무기·탄약·음식·의약품이 떨어져 있습니다 (집 = 음식, 총포사 = 총, 철물점 = 근접 무기…). 무기는 <b>내구도</b>가 있어 다 닳으면 부서지고, 수류탄·화염병은 한 번 쓰면 사라집니다. 시간이 지나면 <b>배고픔·목마름</b>이 줄고, 0이 되면 체력이 깎입니다.<br>

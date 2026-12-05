@@ -9,7 +9,7 @@ function run(seed, nPlayers, godMode) {
   const s = Sim.createState({ seed, players });
   let maxEnemies = 0, evCount = {};
   const t0 = Date.now();
-  for (let i = 0; i < 60 * 60 * 10 && !Sim.isOver(s); i++) {
+  for (let i = 0; i < 60 * 60 * 25 && !Sim.isOver(s); i++) {
     const inputs = {};
     for (const id in s.players) {
       const p = s.players[id];
