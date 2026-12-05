@@ -15,6 +15,7 @@ EFD.Render = (function () {
   let flashRed = 0, flashWhite = 0, floorFade = 0;
   let curFl = 0;      // 지금 내가 있는 층 (0 = 1층)
   let curState = null;
+  let upK = 0;        // 위층(지하) 화면으로 넘어간 정도 0~1 (부드럽게 바뀜)
   const objFlash = {}; // 맞은 가구 번쩍임
   let localPid = "p1";
   let t = 0;
@@ -86,7 +87,7 @@ EFD.Render = (function () {
     const me = state.players[localPid];
     const near = me ? Math.max(0, 1 - Math.hypot(e.x - me.x, e.y - me.y) / 900) : 0;
     if (e.t === "floor") {
-      if (e.pid === localPid) floorFade = 0.45;
+      // 층 이동은 화면을 검게 번쩍이지 않고, 위층 화면이 천천히 바뀌는 것으로 보여줌
       return;
     }
     // 다른 층에서 일어난 일은 안 보임 (폭발만 살짝 흔들림)
@@ -234,10 +235,15 @@ EFD.Render = (function () {
     if (curFl === 0) drawParticles(dt);
     drawRoofs(state, rIn, dt);
 
-    // 2층 이상에 있으면: 바깥을 어둡게 하고 내 건물의 그 층만 그림
+    // 2층 이상(또는 지하)에 있으면: 바깥을 어둡게 하고 내 건물의 그 층만 그림. 층이 바뀔 땐 천천히 어두워지고 밝아짐
+    upK += ((curFl > 0 ? 1 : 0) - upK) * (dt ? 1 - Math.exp(-7 * dt) : 1);
+    if (curFl === 0 && upK > 0.01) {
+      ctx.fillStyle = `rgba(10,6,3,${0.62 * upK})`;
+      ctx.fillRect(cam.x - vw, cam.y - vh, vw * 2, vh * 2);
+    }
     if (curFl > 0 && me) {
       const b = state.buildings.find((q) => EFD.World.hasFloor(q, curFl) && me.x > q.x && me.x < q.x + q.w && me.y > q.y && me.y < q.y + q.h);
-      ctx.fillStyle = "rgba(10,6,3,0.62)";
+      ctx.fillStyle = `rgba(10,6,3,${0.62 * upK})`;
       ctx.fillRect(cam.x - vw, cam.y - vh, vw * 2, vh * 2);
       if (b) {
         ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -252,6 +258,11 @@ EFD.Render = (function () {
           const g = ctx.createRadialGradient(me.x, me.y, 50, me.x, me.y, 340);
           g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.82)");
           ctx.fillStyle = g; ctx.fillRect(b.x, b.y, b.w, b.h);
+        }
+        // 막 올라온 직후엔 위층이 살짝 어두웠다가 밝아짐 (내 캐릭터는 가리지 않음)
+        if (upK < 0.98) {
+          ctx.fillStyle = `rgba(10,6,3,${0.55 * (1 - upK)})`; ctx.fillRect(b.x, b.y, b.w, b.h);
+          drawPlayer(me, true, 0);
         }
         ctx.restore();
         // 층 표시

@@ -955,7 +955,7 @@ EFD.World = (function () {
     return null;
   }
 
-  /** 계단: 끝에 닿으면 층을 바꿈. 바뀌면 +1(올라감) / -1(내려감) */
+  /** 계단: 계단 가운데를 지나면 층이 바뀜. 바뀌면 +1(올라감) / -1(내려감) */
   function stairs(s, o) {
     const I = index(s);
     const cx = clamp(Math.floor(o.x / IC), 0, I.cols - 1), cy = clamp(Math.floor(o.y / IC), 0, I.rows - 1);
@@ -964,13 +964,13 @@ EFD.World = (function () {
     for (const st of list) {
       if (st.fl !== f && st.to !== f) continue;
       if (o.x < st.x || o.x > st.x + st.w || o.y < st.y || o.y > st.y + st.h) continue;
+      // 위치는 그대로 두고, 계단 가운데를 지나면 층만 바뀜 (오락가락하지 않게 55% / 45%)
       const g = geo(st), a = g.toA(o.x, o.y);
-      const c = clamp(g.v ? o.x : o.y, g.c0 + 8 + o.r, g.c1 - 8 - o.r);
-      let p = null, nf = f;
-      if (st.fl === f && a > g.L - o.r - 10) { p = g.pt(g.L + o.r + 4, c); nf = st.to; }
-      else if (st.to === f && a < o.r + 10) { p = g.pt(-o.r - 4, c); nf = st.fl; }
-      if (!p) continue;
-      o.fl = nf; o.x = p.x; o.y = p.y;
+      let nf = f;
+      if (st.fl === f && a > g.L * 0.55) nf = st.to;
+      else if (st.to === f && a < g.L * 0.45) nf = st.fl;
+      if (nf === f) continue;
+      o.fl = nf;
       return floorHeight(nf) > floorHeight(f) ? 1 : -1;
     }
     return 0;
@@ -1080,9 +1080,20 @@ EFD.World = (function () {
         }
         return -1;
       };
-      const T1 = g.pt(g.L - 2, g.cm), T2 = g.pt(2, g.cm);
-      link(along(st.fl, g.L - 14, g.L - 70), along(st.to, g.L + 18, g.L + 70), T1.x, T1.y);
-      link(along(st.to, 14, 70), along(st.fl, -18, -70), T2.x, T2.y);
+      // 계단 중간에서 층이 바뀌므로, 계단 위 칸끼리 이어줌 (앞으로 걸어가면 자연히 층이 바뀜)
+      const T1 = g.pt(g.L * 0.75, g.cm), T2 = g.pt(g.L * 0.25, g.cm);
+      // 계단 위의 칸마다 다리를 놓아, 계단 어디에 있든 앞으로(또는 뒤로) 계속 걷게 함
+      const cellsOn = (k, a0, a1) => {
+        const out = new Set();
+        for (let a = a0; a <= a1; a += 6) {
+          const p = g.pt(a, g.cm), i = k * n + clamp(Math.floor(p.x / NC), 0, cols - 1) + clamp(Math.floor(p.y / NC), 0, rows - 1) * cols;
+          if (!blk[i]) out.add(i);
+        }
+        return out;
+      };
+      const upTo = along(st.to, g.L * 0.75, g.L - 6), downTo = along(st.fl, g.L * 0.25, 6);
+      for (const c of cellsOn(st.fl, g.L * 0.3, g.L - 6)) link(c, upTo, T1.x, T1.y);
+      for (const c of cellsOn(st.to, 6, g.L * 0.7)) link(c, downTo, T2.x, T2.y);
     }
     I.nav = { cols, rows, n, F, blk, fwd, rev, hasRev, dist: new Uint16Array(F * n).fill(FAR), q: new Int32Array(F * n), tick: -1 };
   }
