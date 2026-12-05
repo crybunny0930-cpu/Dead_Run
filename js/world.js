@@ -24,6 +24,47 @@ EFD.World = (function () {
   const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   const grow = (r, m) => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
 
+  // ── 돌아간 좌표계(frame) ──
+  //  구역마다 살짝 돌아간 좌표계가 있고, 그 안의 사각형들(q.fr = 좌표계 번호)은 "구역 좌표"로 저장됨.
+  //  F = { wx, wy(세상 기준점), lx, ly(구역 기준점), a(각도), c, s }
+  const toL = (F, x, y) => {
+    if (!F) return { x, y };
+    const dx = x - F.wx, dy = y - F.wy;
+    return { x: F.lx + dx * F.c + dy * F.s, y: F.ly - dx * F.s + dy * F.c };
+  };
+  const toW = (F, x, y) => {
+    if (!F) return { x, y };
+    const dx = x - F.lx, dy = y - F.ly;
+    return { x: F.wx + dx * F.c - dy * F.s, y: F.wy + dx * F.s + dy * F.c };
+  };
+  /** 점과 선분 사이 거리 */
+  const segDist = (x, y, a, b) => {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    const k = clamp(((x - a.x) * dx + (y - a.y) * dy) / l2, 0, 1);
+    return Math.hypot(x - a.x - dx * k, y - a.y - dy * k);
+  };
+  const frameOf = (s, q) => (q && q.fr && s.frames ? s.frames[q.fr] : null);
+  /** 사각형 q의 세상 좌표 외곽 상자 */
+  const worldBox = (s, q) => {
+    const F = frameOf(s, q);
+    if (!F) return { x: q.x, y: q.y, w: q.w, h: q.h };
+    const ps = [toW(F, q.x, q.y), toW(F, q.x + q.w, q.y), toW(F, q.x, q.y + q.h), toW(F, q.x + q.w, q.y + q.h)];
+    const x = Math.min(ps[0].x, ps[1].x, ps[2].x, ps[3].x), y = Math.min(ps[0].y, ps[1].y, ps[2].y, ps[3].y);
+    return { x, y, w: Math.max(ps[0].x, ps[1].x, ps[2].x, ps[3].x) - x, h: Math.max(ps[0].y, ps[1].y, ps[2].y, ps[3].y) - y };
+  };
+  /** 세상 좌표 점 (x,y)를 q의 좌표계로 (계산용 임시값 LX, LY에 담음: 매번 객체를 만들지 않게) */
+  let LX = 0, LY = 0;
+  const loc = (s, q, x, y) => {
+    const F = q.fr && s.frames ? s.frames[q.fr] : null;
+    if (!F) { LX = x; LY = y; return; }
+    const dx = x - F.wx, dy = y - F.wy;
+    LX = F.lx + dx * F.c + dy * F.s; LY = F.ly - dx * F.s + dy * F.c;
+  };
+  /** 세상 좌표 (x,y)가 사각형 q 안인지 (여유 m) */
+  const inside = (s, q, x, y, m) => { loc(s, q, x, y); m = m || 0; return LX > q.x - m && LX < q.x + q.w + m && LY > q.y - m && LY < q.y + q.h + m; };
+  /** 사각형 q의 가운데 (세상 좌표) */
+  const center = (s, q) => toW(frameOf(s, q), q.x + q.w / 2, q.y + q.h / 2);
+
   // 지하층 번호 (위층 번호와 겹치지 않게 맨 뒤 번호를 씀)
   const BASE = C.HOUSE.floorChance.length;
   const hasFloor = (b, f) => f === 0 || f < (b.floors || 1) || (b.basement !== undefined && b.basement === f);
@@ -110,6 +151,7 @@ EFD.World = (function () {
     };
     s.roads = []; s.blocks = []; s.buildings = []; s.rects = []; s.obstacles = []; s.lots = []; s.canopies = []; s.stairs = []; s.decos = [];
     let rid = 0;
+    let curF = null; // 지금 짓고 있는 구역의 좌표계
 
     const { step, n, side } = TW;
     const mid = Math.floor(n / 2);
@@ -124,7 +166,26 @@ EFD.World = (function () {
     const xs = lines(C.WORLD_W / 2), ys = lines(C.WORLD_H / 2);
     const widthOf = (i) => (i === mid ? TW.mainW : pick(TW.roadWs));
     const xw = xs.map((_, i) => widthOf(i)), yw = ys.map((_, i) => widthOf(i));
-    const x0 = xs[0], y0 = ys[0], x1 = xs[n - 1], y1 = ys[n - 1];
+    // 교차로 위치 비틀기:
+    //  1) 도시 전체를 가운데를 축으로 소용돌이처럼 돌림 (가운데는 거의 그대로, 바깥으로 갈수록 많이 돎)
+    //     → 큰길은 완만하게 휘고, 구역마다 기울기가 달라짐
+    //  2) 교차로마다 조금씩 흔들어서 도로가 제각각 비스듬해짐
+    const NJ = TW.jitter, cxT = C.WORLD_W / 2, cyT = C.WORLD_H / 2;
+    const swirl = (rnd(s) < 0.5 ? -1 : 1) * R(TW.swirl[0], TW.swirl[1]), tilt = R(-TW.tilt, TW.tilt);
+    const twist = (x, y) => {
+      const dx = x - cxT, dy = y - cyT, r = Math.hypot(dx, dy), a = tilt + swirl * Math.min(1, r / TW.swirlR);
+      return { x: cxT + dx * Math.cos(a) - dy * Math.sin(a), y: cyT + dx * Math.sin(a) + dy * Math.cos(a) };
+    };
+    const node = [];
+    for (let i = 0; i < n; i++) {
+      node.push([]);
+      for (let j = 0; j < n; j++) {
+        const onMain = i === mid || j === mid;
+        const k = onMain ? 0.35 : 1;
+        const p = twist(xs[i], ys[j]);
+        node[i].push({ x: p.x + R(-NJ, NJ) * k, y: p.y + R(-NJ, NJ) * k });
+      }
+    }
     // 도로 포장: 큰길은 아스팔트, 바깥쪽은 흙길이 섞이고, 안쪽은 낡은 길이 섞임
     const style = (i) => {
       if (i === mid) return { st: "asphalt", tone: 0 };
@@ -143,48 +204,96 @@ EFD.World = (function () {
       used.add(A); used.add(B);
       (vert ? cutV : cutH).add(`${i},${j}`);
     }
+    /** 도로 한 토막: 두 교차점 사이를 잇는 비스듬한 띠. e1/e2 = 양 끝을 교차로 안으로 더 늘린 길이 */
+    const seg = (p, q, w, v, main, sty, e1, e2) => {
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      const ux = dx / len, uy = dy / len;
+      const ax = p.x - ux * e1, ay = p.y - uy * e1, bx = q.x + ux * e2, by = q.y + uy * e2;
+      const hx = -uy * w / 2, hy = ux * w / 2;
+      const xs4 = [ax + hx, ax - hx, bx + hx, bx - hx], ys4 = [ay + hy, ay - hy, by + hy, by - hy];
+      const x = Math.min(...xs4), y = Math.min(...ys4);
+      s.roads.push({ cx: (ax + bx) / 2, cy: (ay + by) / 2, len: len + e1 + e2, w, a, v, main, ...sty, seed: RI(1, 1e6),
+        e1, e2, x, y, bw: Math.max(...xs4) - x, bh: Math.max(...ys4) - y, p1: { x: ax, y: ay }, p2: { x: bx, y: by } });
+    };
     for (let i = 0; i < n; i++) {
       const full = i === mid;
       const sv = style(i), sh = style(i);
-      // 세로 도로 (잘린 구간을 빼고 조각으로)
-      const vy0 = full ? 0 : y0 - yw[0] / 2, vy1 = full ? C.WORLD_H : y1 + yw[n - 1] / 2;
-      let a = vy0;
-      for (let j = 0; j < nb; j++) if (cutV.has(`${i},${j}`)) {
-        const e = ys[j] + yw[j] / 2;
-        if (e > a) s.roads.push({ x: xs[i] - xw[i] / 2, y: a, w: xw[i], h: e - a, v: 1, main: full, ...sv, seed: RI(1, 1e6) });
-        a = ys[j + 1] - yw[j + 1] / 2;
+      // 세로 도로 i: 교차점 (i,j) → (i,j+1)
+      for (let j = 0; j < nb; j++) {
+        if (cutV.has(`${i},${j}`)) continue;
+        seg(node[i][j], node[i][j + 1], xw[i], 1, full, sv, yw[j] / 2 + 6, yw[j + 1] / 2 + 6);
       }
-      s.roads.push({ x: xs[i] - xw[i] / 2, y: a, w: xw[i], h: vy1 - a, v: 1, main: full, ...sv, seed: RI(1, 1e6) });
-      // 가로 도로
-      const hx0 = full ? 0 : x0 - xw[0] / 2, hx1 = full ? C.WORLD_W : x1 + xw[n - 1] / 2;
-      a = hx0;
-      for (let j = 0; j < nb; j++) if (cutH.has(`${i},${j}`)) {
-        const e = xs[j] + xw[j] / 2;
-        if (e > a) s.roads.push({ x: a, y: ys[i] - yw[i] / 2, w: e - a, h: yw[i], v: 0, main: full, ...sh, seed: RI(1, 1e6) });
-        a = xs[j + 1] - xw[j + 1] / 2;
+      // 가로 도로 i: 교차점 (j,i) → (j+1,i)
+      for (let j = 0; j < nb; j++) {
+        if (cutH.has(`${i},${j}`)) continue;
+        seg(node[j][i], node[j + 1][i], yw[i], 0, full, sh, xw[j] / 2 + 6, xw[j + 1] / 2 + 6);
       }
-      s.roads.push({ x: a, y: ys[i] - yw[i] / 2, w: hx1 - a, h: yw[i], v: 0, main: full, ...sh, seed: RI(1, 1e6) });
+      // 큰길은 맵 끝까지
+      if (full) {
+        const t0 = node[i][0], t1 = node[i][n - 1], l0 = node[0][i], l1 = node[n - 1][i];
+        seg({ x: t0.x, y: 0 }, t0, xw[i], 1, true, sv, 0, yw[0] / 2);
+        seg(t1, { x: t1.x, y: C.WORLD_H }, xw[i], 1, true, sv, yw[n - 1] / 2, 0);
+        seg({ x: 0, y: l0.y }, l0, yw[i], 0, true, sh, 0, xw[0] / 2);
+        seg(l1, { x: C.WORLD_W, y: l1.y }, yw[i], 0, true, sh, xw[n - 1] / 2, 0);
+      }
     }
     // 흙길이 아스팔트 위를 덮지 않도록 흙길을 먼저 그림
     s.roads.sort((a, b) => (a.st === "dirt" ? 0 : 1) - (b.st === "dirt" ? 0 : 1));
-    s.town = { x0: x0 - xw[0] / 2, y0: y0 - yw[0] / 2, x1: x1 + xw[n - 1] / 2, y1: y1 + yw[n - 1] / 2 };
+    let tx0 = 1e9, ty0 = 1e9, tx1 = -1e9, ty1 = -1e9;
+    for (const col of node) for (const p of col) { tx0 = Math.min(tx0, p.x); ty0 = Math.min(ty0, p.y); tx1 = Math.max(tx1, p.x); ty1 = Math.max(ty1, p.y); }
+    s.town = { x0: tx0 - TW.mainW / 2 - 20, y0: ty0 - TW.mainW / 2 - 20, x1: tx1 + TW.mainW / 2 + 20, y1: ty1 + TW.mainW / 2 + 20 };
 
-    const cell = (i, j) => {
-      const bx = xs[i] + xw[i] / 2 + side, by = ys[j] + yw[j] / 2 + side;
-      return { x: bx, y: by, w: xs[i + 1] - xw[i + 1] / 2 - side - bx, h: ys[j + 1] - yw[j + 1] / 2 - side - by };
+    // ── 구역: 네 교차점 사이. 구역마다 도로 방향에 맞춰 살짝 돌아간 "제 좌표계(frame)"를 가짐 ──
+    // 구역 안의 모든 것(건물·가구·계단…)은 그 좌표계의 반듯한 사각형으로 만들고, 그릴 때·부딪힐 때만 돌림
+    s.frames = [null];
+    const mkFrame = (i, j, sx, sy) => {
+      const ring = [];
+      for (let a = 0; a <= sx; a++) ring.push(node[i + a][j]);
+      for (let b2 = 1; b2 <= sy; b2++) ring.push(node[i + sx][j + b2]);
+      for (let a = sx - 1; a >= 0; a--) ring.push(node[i + a][j + sy]);
+      for (let b2 = sy - 1; b2 >= 1; b2--) ring.push(node[i][j + b2]);
+      // 방향: 위·아래 변 + (왼·오른 변을 90도 돌린 것)의 평균
+      let vx = 0, vy = 0;
+      const add = (p, q, rot) => { const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy); if (rot) { vx += dy / l; vy -= dx / l; } else { vx += dx / l; vy += dy / l; } };
+      add(node[i][j], node[i + sx][j], 0); add(node[i][j + sy], node[i + sx][j + sy], 0);
+      add(node[i][j], node[i][j + sy], 1); add(node[i + sx][j], node[i + sx][j + sy], 1);
+      const a = Math.atan2(vy, vx);
+      let px = 0, py = 0;
+      for (const p of ring) { px += p.x; py += p.y; }
+      px /= ring.length; py /= ring.length;
+      const F = { wx: px, wy: py, lx: px, ly: py, a, c: Math.cos(a), s: Math.sin(a) };
+      const L = (p) => toL(F, p.x, p.y);
+      const colX = (ii) => { const out = []; for (let b2 = 0; b2 <= sy; b2++) out.push(L(node[ii][j + b2]).x); return out; };
+      const rowY = (jj) => { const out = []; for (let a2 = 0; a2 <= sx; a2++) out.push(L(node[i + a2][jj]).y); return out; };
+      const pad = side + 6;
+      const x0 = Math.max(...colX(i)) + xw[i] / 2 + pad, x1 = Math.min(...colX(i + sx)) - xw[i + sx] / 2 - pad;
+      const y0 = Math.max(...rowY(j)) + yw[j] / 2 + pad, y1 = Math.min(...rowY(j + sy)) - yw[j + sy] / 2 - pad;
+      F.id = s.frames.length;
+      s.frames.push(F);
+      return { F, x0, y0, x1, y1, ring, colX, rowY };
     };
     for (let i = 0; i < nb; i++)
       for (let j = 0; j < nb; j++) {
         const ring = Math.max(Math.abs(i - c), Math.abs(j - c));
         const base = { ring, kind: null, ground: "dirt", tone: RI(0, 3), walk: RI(0, 2) };
-        if (cutV.has(`${i + 1},${j}`) || cutH.has(`${j + 1},${i}`)) {
-          // 오른쪽(또는 아래) 구역과 합친 큰 구역
-          const A = cell(i, j), B = cutV.has(`${i + 1},${j}`) ? cell(i + 1, j) : cell(i, j + 1);
-          s.blocks.push({ ...base, x: A.x, y: A.y, w: B.x + B.w - A.x, h: B.y + B.h - A.y, parts: [A, B], big: true });
+        const bigV = cutV.has(`${i + 1},${j}`), bigH = cutH.has(`${j + 1},${i}`);
+        if (bigV || bigH) {
+          // 오른쪽(또는 아래) 구역과 합친 큰 구역: 옛 도로 자리를 사이에 두고 두 부분으로 나눠 지음
+          const m = mkFrame(i, j, bigV ? 2 : 1, bigH ? 2 : 1);
+          let A, B;
+          if (bigV) {
+            const xm = (m.colX(i + 1).reduce((p, q) => p + q, 0)) / 2, hw = xw[i + 1] / 2 + side;
+            A = { x: m.x0, y: m.y0, w: xm - hw - m.x0, h: m.y1 - m.y0 }; B = { x: xm + hw, y: m.y0, w: m.x1 - xm - hw, h: m.y1 - m.y0 };
+          } else {
+            const ym = (m.rowY(j + 1).reduce((p, q) => p + q, 0)) / 2, hw = yw[j + 1] / 2 + side;
+            A = { x: m.x0, y: m.y0, w: m.x1 - m.x0, h: ym - hw - m.y0 }; B = { x: m.x0, y: ym + hw, w: m.x1 - m.x0, h: m.y1 - ym - hw };
+          }
+          s.blocks.push({ ...base, x: m.x0, y: m.y0, w: m.x1 - m.x0, h: m.y1 - m.y0, parts: [A, B], big: true, fr: m.F.id, poly: m.ring.map((p) => ({ x: p.x, y: p.y })) });
           continue;
         }
         if (cutV.has(`${i},${j}`) || cutH.has(`${j},${i}`)) continue; // 왼쪽(위) 구역에 합쳐짐
-        s.blocks.push({ ...base, ...cell(i, j) });
+        const m = mkFrame(i, j, 1, 1);
+        s.blocks.push({ ...base, x: m.x0, y: m.y0, w: m.x1 - m.x0, h: m.y1 - m.y0, fr: m.F.id, poly: m.ring.map((p) => ({ x: p.x, y: p.y })) });
       }
     for (const b of s.blocks) if (b.big) b.kind = wpick({ park: 3, houses: 3, ruins: 1 });
     const set = (list, k) => { if (list.length) pick(list).kind = k; };
@@ -315,6 +424,8 @@ EFD.World = (function () {
     const wreck = (x, y, rot) => {
       for (const o of s.obstacles) if (Math.hypot(o.x - x, o.y - y) < o.r + 50) return;
       if (nearDoor(x, y, 40)) return;
+      // 벽·가구와 사이에 큰 좀비가 낄 만한 좁은 틈을 만들지 않게
+      for (const q of s.rects) if (!q.fl && circleHitsRect(s, x, y, 38 + 60, q)) return;
       s.obstacles.push({ x, y, r: R(30, 38), k: "wreck", rot: rot === undefined ? rnd(s) * 6.28 : rot });
     };
     // 바깥에 놓는 작은 물건 (다른 것과 겹치면 건너뜀)
@@ -409,24 +520,28 @@ EFD.World = (function () {
     // 좀비 길찾기 격자(24px, 칸 가운데로 판정)로도 이어지는지 확인
     function walkableNav(bld, fl, keys) {
       if (!keys.length) return true;
-      const x0 = Math.floor(bld.x / NC), y0 = Math.floor(bld.y / NC);
-      const cols = Math.floor((bld.x + bld.w) / NC) - x0 + 1, rows = Math.floor((bld.y + bld.h) / NC) - y0 + 1;
+      // 좀비 길찾기 격자는 세상 좌표 기준이라, 돌아간 건물이면 격자 칸 가운데를 건물 좌표로 바꿔서 판정
+      const WB = worldBox({ frames: [null, curF] }, { fr: curF ? 1 : 0, x: bld.x, y: bld.y, w: bld.w, h: bld.h });
+      const x0 = Math.floor(WB.x / NC), y0 = Math.floor(WB.y / NC);
+      const cols = Math.floor((WB.x + WB.w) / NC) - x0 + 1, rows = Math.floor((WB.y + WB.h) / NC) - y0 + 1;
       const blk = new Uint8Array(cols * rows);
+      const lp = new Float64Array(cols * rows * 2);
+      for (let y = 0; y < rows; y++)
+        for (let x = 0; x < cols; x++) {
+          const p = toL(curF, (x0 + x + 0.5) * NC, (y0 + y + 0.5) * NC), i = x + y * cols;
+          lp[i * 2] = p.x; lp[i * 2 + 1] = p.y;
+          if (p.x < bld.x || p.x > bld.x + bld.w || p.y < bld.y || p.y > bld.y + bld.h) blk[i] = 1;
+        }
       for (const q of s.rects) {
         if (q.b !== bld.id || q.fl !== fl) continue;
         const m = q.k === "rail" ? 12 : 6;
-        for (let y = 0; y < rows; y++)
-          for (let x = 0; x < cols; x++) {
-            const cx = (x0 + x + 0.5) * NC, cy = (y0 + y + 0.5) * NC;
-            if (cx > q.x - m && cx < q.x + q.w + m && cy > q.y - m && cy < q.y + q.h + m) blk[x + y * cols] = 1;
-          }
-      }
-      for (let y = 0; y < rows; y++)
-        for (let x = 0; x < cols; x++) {
-          const cx = (x0 + x + 0.5) * NC, cy = (y0 + y + 0.5) * NC;
-          if (cx < bld.x || cx > bld.x + bld.w || cy < bld.y || cy > bld.y + bld.h) blk[x + y * cols] = 1;
+        for (let i = 0; i < cols * rows; i++) {
+          const cx = lp[i * 2], cy = lp[i * 2 + 1];
+          if (cx > q.x - m && cx < q.x + q.w + m && cy > q.y - m && cy < q.y + q.h + m) blk[i] = 1;
         }
-      const cellOf = (p) => {
+      }
+      const cellOf = (p0) => {
+        const p = toW(curF, p0.x, p0.y);
         const x = Math.floor(p.x / NC) - x0, y = Math.floor(p.y / NC) - y0;
         for (let r = 0; r <= 1; r++)
           for (let dy = -r; dy <= r; dy++)
@@ -672,7 +787,7 @@ EFD.World = (function () {
         for (let k = 0; k < 40 && trees > 0; k++) {
           const r = R(16, 24), x = b.x + R(r + 6, b.w - r - 6), y = b.y + R(r + 6, b.h - r - 6);
           const q = { x: x - r, y: y - r, w: 2 * r, h: 2 * r };
-          if (made.some((H) => overlap(grow(H, 24), q)) || nearDoor(x, y, r + 20)) continue;
+          if (made.some((H) => overlap(grow(H, 60), q)) || nearDoor(x, y, r + 20)) continue; // 큰 좀비도 지나갈 틈
           if (s.decos.some((d) => d.k === "path" && overlap(grow(d, 20), q))) continue;
           if (s.obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r + 20)) continue;
           s.obstacles.push({ x, y, r, k: "tree", rot: rnd(s) * 6.28, v: RI(0, 2) });
@@ -726,7 +841,8 @@ EFD.World = (function () {
         b.ground = "concrete";
         const t = TW.wall;
         for (const top of [true, false]) {
-          const sh = R(170, 195), sy = top ? b.y + 12 : b.y + b.h - 12 - sh;
+          // 앞뒤 두 줄 사이에 뒷골목(110 이상)을 남김
+          const sh = Math.min(R(170, 195), (b.h - 24 - 110) / 2), sy = top ? b.y + 12 : b.y + b.h - 12 - sh;
           const out = top ? "n" : "s";
           const units = rnd(s) < 0.5 ? 3 : 4, uw = (b.w - 24) / units;
           for (let u = 0; u < units; ) {
@@ -830,22 +946,36 @@ EFD.World = (function () {
       },
     };
     for (const b of s.blocks) {
+      // 이 구역 안에서 새로 생긴 것들을 기억했다가, 다 지은 뒤 구역 좌표계 번호를 붙임
+      curF = s.frames[b.fr];
+      const n0 = { r: s.rects.length, b: s.buildings.length, st: s.stairs.length, d: s.decos.length, l: s.lots.length, c: s.canopies.length, o: s.obstacles.length };
       if (b.big && b.kind !== "park") {
         // 큰 구역: 원래 두 구역 자리에 각각 짓고, 사이(옛 도로 자리)는 마당으로 이어짐
         for (const part of b.parts) { const sub = { ...b, ...part, big: false }; builders[b.kind](sub); b.ground = sub.ground; }
       } else builders[b.kind](b);
+      for (const [list, k] of [[s.rects, "r"], [s.buildings, "b"], [s.stairs, "st"], [s.decos, "d"], [s.lots, "l"], [s.canopies, "c"]])
+        for (let i = n0[k]; i < list.length; i++) list[i].fr = b.fr;
+      // 둥근 장애물(나무·분수·폐차)은 세상 좌표로 바꿔 둠
+      for (let i = n0.o; i < s.obstacles.length; i++) {
+        const o = s.obstacles[i], w = toW(curF, o.x, o.y);
+        o.x = w.x; o.y = w.y; o.rot = (o.rot || 0) + curF.a;
+      }
     }
+    curF = null;
+    // 세상 좌표 외곽 상자 (빠른 충돌 검사·그리기용)
+    for (const list of [s.rects, s.buildings, s.stairs, s.decos, s.lots, s.canopies, s.blocks]) for (const q of list) q.wb = worldBox(s, q);
 
     // 도로 위 폐차
     const cxW = C.WORLD_W / 2, cyW = C.WORLD_H / 2;
     const T2 = s.town;
     for (let k = 0; k < TW.roadWrecks; k++) {
       const r = pick(s.roads);
-      const along = rnd(s), lane = rnd(s) < 0.5 ? -1 : 1;
-      const x = r.v ? r.x + r.w / 2 + lane * 30 : r.x + along * r.w;
-      const y = r.v ? r.y + along * r.h : r.y + r.h / 2 + lane * 30;
+      const along = R(-0.4, 0.4) * r.len, lane = (rnd(s) < 0.5 ? -1 : 1) * 30;
+      const x = r.cx + Math.cos(r.a) * along - Math.sin(r.a) * lane;
+      const y = r.cy + Math.sin(r.a) * along + Math.cos(r.a) * lane;
       if (Math.hypot(x - cxW, y - cyW) < 420) continue;
-      wreck(x, y, (r.v ? Math.PI / 2 : 0) + R(-0.35, 0.35));
+      if (blockedRaw(s, x, y, 38 + 60, 0)) continue; // 벽·나무와 사이에 큰 좀비가 낄 틈을 만들지 않게
+      wreck(x, y, r.a + R(-0.35, 0.35));
     }
 
     // 사막 바위 (도시 바깥)
@@ -853,7 +983,7 @@ EFD.World = (function () {
     while (rocks < C.ROCKS && tries++ < 6000) {
       const r = R(26, 80), x = R(100, C.WORLD_W - 100), y = R(100, C.WORLD_H - 100);
       if (x > T2.x0 - 60 && x < T2.x1 + 60 && y > T2.y0 - 60 && y < T2.y1 + 60) continue;
-      if (Math.abs(x - cxW) < TW.mainW / 2 + r + 30 || Math.abs(y - cyW) < TW.mainW / 2 + r + 30) continue;
+      if (s.roads.some((rd) => segDist(x, y, rd.p1, rd.p2) < rd.w / 2 + r + 30)) continue;
       let ok = true;
       for (const o of s.obstacles) if (Math.hypot(o.x - x, o.y - y) < o.r + r + 90) { ok = false; break; }
       if (!ok) continue;
@@ -875,8 +1005,9 @@ EFD.World = (function () {
       for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) fn(cells[x + y * cols]);
     };
     s.obstacles.forEach((o) => put(o.x - o.r, o.y - o.r, o.x + o.r, o.y + o.r, (cell) => cell.c.push(o)));
-    s.rects.forEach((r) => put(r.x, r.y, r.x + r.w, r.y + r.h, (cell) => cell.r.push(r)));
-    (s.stairs || []).forEach((r) => put(r.x, r.y, r.x + r.w, r.y + r.h, (cell) => cell.st.push(r)));
+    const wb = (r) => r.wb || r;
+    s.rects.forEach((r) => { const b = wb(r); put(b.x, b.y, b.x + b.w, b.y + b.h, (cell) => cell.r.push(r)); });
+    (s.stairs || []).forEach((r) => { const b = wb(r); put(b.x, b.y, b.x + b.w, b.y + b.h, (cell) => cell.st.push(r)); });
     ix = { o: s.obstacles, r: s.rects, st: s.stairs, cols, rows, cells, nav: null };
     buildNav(s, ix);
     return ix;
@@ -897,9 +1028,11 @@ EFD.World = (function () {
       }
     return false;
   }
-  const circleHitsRect = (x, y, r, q) => {
-    const nx = clamp(x, q.x, q.x + q.w), ny = clamp(y, q.y, q.y + q.h);
-    return (x - nx) ** 2 + (y - ny) ** 2 < r * r;
+  // 원(세상 좌표)이 사각형 q(제 좌표계)에 겹치는지
+  const circleHitsRect = (s, x, y, r, q) => {
+    loc(s, q, x, y);
+    const nx = clamp(LX, q.x, q.x + q.w), ny = clamp(LY, q.y, q.y + q.h);
+    return (LX - nx) ** 2 + (LY - ny) ** 2 < r * r;
   };
 
   /** 원(o.x, o.y, o.r)을 같은 층 장애물 밖으로 밀어냄 */
@@ -910,14 +1043,21 @@ EFD.World = (function () {
         if (d2 < m * m) { const d = Math.sqrt(d2) || 0.01; o.x = ob.x + (dx / d) * m; o.y = ob.y + (dy / d) * m; }
       },
       (r) => {
-        const nx = clamp(o.x, r.x, r.x + r.w), ny = clamp(o.y, r.y, r.y + r.h);
-        const dx = o.x - nx, dy = o.y - ny, d2 = dx * dx + dy * dy;
+        // 사각형의 좌표계에서 밀어낸 뒤 세상 좌표로 되돌림
+        loc(s, r, o.x, o.y);
+        let x = LX, y = LY;
+        const nx = clamp(x, r.x, r.x + r.w), ny = clamp(y, r.y, r.y + r.h);
+        const dx = x - nx, dy = y - ny, d2 = dx * dx + dy * dy;
         if (d2 >= o.r * o.r) return;
-        if (d2 > 1e-6) { const d = Math.sqrt(d2); o.x = nx + (dx / d) * o.r; o.y = ny + (dy / d) * o.r; }
+        if (d2 > 1e-6) { const d = Math.sqrt(d2); x = nx + (dx / d) * o.r; y = ny + (dy / d) * o.r; }
         else {
-          const l = o.x - r.x, rr = r.x + r.w - o.x, t = o.y - r.y, b = r.y + r.h - o.y, m = Math.min(l, rr, t, b);
-          if (m === l) o.x = r.x - o.r; else if (m === rr) o.x = r.x + r.w + o.r; else if (m === t) o.y = r.y - o.r; else o.y = r.y + r.h + o.r;
+          const l = x - r.x, rr = r.x + r.w - x, t = y - r.y, b = r.y + r.h - y, m = Math.min(l, rr, t, b);
+          if (m === l) x = r.x - o.r; else if (m === rr) x = r.x + r.w + o.r; else if (m === t) y = r.y - o.r; else y = r.y + r.h + o.r;
         }
+        const F = frameOf(s, r);
+        if (!F) { o.x = x; o.y = y; return; }
+        const w = toW(F, x, y);
+        o.x = w.x; o.y = w.y;
       });
     o.x = clamp(o.x, o.r, C.WORLD_W - o.r);
     o.y = clamp(o.y, o.r, C.WORLD_H - o.r);
@@ -932,26 +1072,31 @@ EFD.World = (function () {
     let found = null;
     eachNear(s, x, y, r + 2, fl || 0,
       (ob) => { if ((x - ob.x) ** 2 + (y - ob.y) ** 2 < (ob.r + r) ** 2) { found = ob; return true; } },
-      (q) => { if (circleHitsRect(x, y, r, q)) { found = q; return true; } });
+      (q) => { if (circleHitsRect(s, x, y, r, q)) { found = q; return true; } });
     return found;
   }
   /** 범위 안의 (같은 층) 사각 사물마다 fn 호출 — 폭발 피해용 */
   function rectsNear(s, x, y, R, fl, fn) {
     const seen = new Set(), list = [];
-    eachNear(s, x, y, R, fl || 0, () => {}, (q) => { if (!seen.has(q) && circleHitsRect(x, y, R, q)) { seen.add(q); list.push(q); } });
+    eachNear(s, x, y, R, fl || 0, () => {}, (q) => { if (!seen.has(q) && circleHitsRect(s, x, y, R, q)) { seen.add(q); list.push(q); } });
     list.forEach(fn);
   }
   function blockedRaw(s, x, y, r, fl) {
     fl = fl || 0;
     if (!fl) for (const ob of s.obstacles) if ((x - ob.x) ** 2 + (y - ob.y) ** 2 < (ob.r + r) ** 2) return true;
-    for (const q of s.rects) if (!q.dead && (q.fl || 0) === fl && circleHitsRect(x, y, r, q)) return true;
+    for (const q of s.rects) if (!q.dead && (q.fl || 0) === fl && circleHitsRect(s, x, y, r, q)) return true;
     return false;
   }
 
   /** (x,y)가 들어 있는 건물 (없으면 null) */
   function buildingAt(s, x, y, r) {
     r = r || 0;
-    for (const b of s.buildings) if (x > b.x - r && x < b.x + b.w + r && y > b.y - r && y < b.y + b.h + r) return b;
+    for (const b of s.buildings) if (inside(s, b, x, y, r)) return b;
+    return null;
+  }
+  /** (x,y)가 들어 있고 fl층이 있는 건물 */
+  function buildingOn(s, x, y, fl) {
+    for (const b of s.buildings) if (hasFloor(b, fl) && inside(s, b, x, y)) return b;
     return null;
   }
 
@@ -963,9 +1108,9 @@ EFD.World = (function () {
     const f = o.fl || 0;
     for (const st of list) {
       if (st.fl !== f && st.to !== f) continue;
-      if (o.x < st.x || o.x > st.x + st.w || o.y < st.y || o.y > st.y + st.h) continue;
+      if (!inside(s, st, o.x, o.y)) continue;
       // 위치는 그대로 두고, 계단 가운데를 지나면 층만 바뀜 (오락가락하지 않게 55% / 45%)
-      const g = geo(st), a = g.toA(o.x, o.y);
+      const g = geo(st), a = g.toA(LX, LY);
       let nf = f;
       if (st.fl === f && a > g.L * 0.55) nf = st.to;
       else if (st.to === f && a < g.L * 0.45) nf = st.fl;
@@ -980,22 +1125,22 @@ EFD.World = (function () {
   function destroyRect(s, q) {
     q.dead = true; q.hp = 0;
     const I = index(s), N = I.nav;
-    const f = q.fl || 0;
-    const ax = Math.max(0, Math.floor((q.x - 8) / NC)), bx = Math.min(N.cols - 1, Math.floor((q.x + q.w + 8) / NC));
-    const ay = Math.max(0, Math.floor((q.y - 8) / NC)), by = Math.min(N.rows - 1, Math.floor((q.y + q.h + 8) / NC));
+    const f = q.fl || 0, B = q.wb || q;
+    const ax = Math.max(0, Math.floor((B.x - 16) / NC)), bx = Math.min(N.cols - 1, Math.floor((B.x + B.w + 16) / NC));
+    const ay = Math.max(0, Math.floor((B.y - 16) / NC)), by = Math.min(N.rows - 1, Math.floor((B.y + B.h + 16) / NC));
     for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) N.blk[f * N.n + x + y * N.cols] = navBlocked(s, f, (x + 0.5) * NC, (y + 0.5) * NC) ? 1 : 0;
   }
 
   /** 탈출 지점 등을 위해 그 주변 장애물·건물을 통째로 치움 */
   function clearArea(s, x, y, r) {
     const gone = new Set();
-    for (const b of s.buildings) if (x + r > b.x && x - r < b.x + b.w && y + r > b.y && y - r < b.y + b.h) gone.add(b.id);
+    for (const b of s.buildings) if (inside(s, b, x, y, r)) gone.add(b.id);
     s.buildings = s.buildings.filter((b) => !gone.has(b.id));
     s.stairs = s.stairs.filter((st) => !gone.has(st.b));
     s.decos = s.decos.filter((d) => !gone.has(d.b));
     s.rects = s.rects.filter((q) => {
       if (q.b && gone.has(q.b)) return false;
-      return !circleHitsRect(x, y, r, q);
+      return !circleHitsRect(s, x, y, r, q);
     });
     s.obstacles = s.obstacles.filter((o) => Math.hypot(o.x - x, o.y - y) > o.r + r);
   }
@@ -1007,14 +1152,12 @@ EFD.World = (function () {
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
   function navBlocked(s, f, cx, cy) {
     if (f > 0) {
-      let inside = false;
-      for (const b of s.buildings) if (hasFloor(b, f) && cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h) { inside = true; break; }
-      if (!inside) return true;
+      if (!buildingOn(s, cx, cy, f)) return true;
     }
     const m = 6;
-    return eachNear(s, cx, cy, 14, f,
+    return eachNear(s, cx, cy, 20, f,
       (o) => (cx - o.x) ** 2 + (cy - o.y) ** 2 < (o.r + m) ** 2,
-      (q) => { const k = q.k === "rail" ? 12 : m; return cx > q.x - k && cx < q.x + q.w + k && cy > q.y - k && cy < q.y + q.h + k; });
+      (q) => inside(s, q, cx, cy, q.k === "rail" ? 12 : m));
   }
   function buildNav(s, I) {
     const cols = Math.ceil(C.WORLD_W / NC), rows = Math.ceil(C.WORLD_H / NC), n = cols * rows;
@@ -1026,22 +1169,20 @@ EFD.World = (function () {
       blk.fill(1, f * n, (f + 1) * n);
       for (const b of s.buildings) {
         if (!hasFloor(b, f)) continue;
-        for (let y = Math.floor(b.y / NC); y <= Math.floor((b.y + b.h) / NC); y++)
-          for (let x = Math.floor(b.x / NC); x <= Math.floor((b.x + b.w) / NC); x++) {
-            const cx = (x + 0.5) * NC, cy = (y + 0.5) * NC;
-            if (cx > b.x && cx < b.x + b.w && cy > b.y && cy < b.y + b.h) blk[f * n + x + y * cols] = 0;
-          }
+        const B = b.wb || b;
+        for (let y = Math.max(0, Math.floor(B.y / NC)); y <= Math.min(rows - 1, Math.floor((B.y + B.h) / NC)); y++)
+          for (let x = Math.max(0, Math.floor(B.x / NC)); x <= Math.min(cols - 1, Math.floor((B.x + B.w) / NC)); x++)
+            if (inside(s, b, (x + 0.5) * NC, (y + 0.5) * NC)) blk[f * n + x + y * cols] = 0;
       }
     }
     const m = 6;
     for (const q of s.rects) {
       if (q.dead) continue;
       const f = q.fl || 0, m = q.k === "rail" ? 12 : 6; // 얇은 난간은 칸 사이로 새지 않게 넓게
-      for (let y = Math.max(0, Math.floor((q.y - m) / NC)); y <= Math.min(rows - 1, Math.floor((q.y + q.h + m) / NC)); y++)
-        for (let x = Math.max(0, Math.floor((q.x - m) / NC)); x <= Math.min(cols - 1, Math.floor((q.x + q.w + m) / NC)); x++) {
-          const cx = (x + 0.5) * NC, cy = (y + 0.5) * NC;
-          if (cx > q.x - m && cx < q.x + q.w + m && cy > q.y - m && cy < q.y + q.h + m) blk[f * n + x + y * cols] = 1;
-        }
+      const B = q.wb || q;
+      for (let y = Math.max(0, Math.floor((B.y - m) / NC)); y <= Math.min(rows - 1, Math.floor((B.y + B.h + m) / NC)); y++)
+        for (let x = Math.max(0, Math.floor((B.x - m) / NC)); x <= Math.min(cols - 1, Math.floor((B.x + B.w + m) / NC)); x++)
+          if (inside(s, q, (x + 0.5) * NC, (y + 0.5) * NC, m)) blk[f * n + x + y * cols] = 1;
     }
     for (const o of s.obstacles) {
       for (let y = Math.max(0, Math.floor((o.y - o.r) / NC)); y <= Math.min(rows - 1, Math.floor((o.y + o.r) / NC)); y++)
@@ -1071,7 +1212,8 @@ EFD.World = (function () {
     for (const st of s.stairs || []) {
       if (st.to >= F) continue;
       // 계단 축을 따라 a0 → a1 방향으로 가며 처음 나오는 빈칸 (난간 너머 칸을 고르지 않게)
-      const g = geo(st);
+      const g0 = geo(st), SF = frameOf(s, st);
+      const g = { ...g0, pt: (a, cc) => { const p = g0.pt(a, cc); return toW(SF, p.x, p.y); } };
       const along = (k, a0, a1) => {
         const sg = a1 > a0 ? 1 : -1;
         for (let a = a0; sg * (a1 - a) >= 0; a += sg * 6) {
@@ -1113,7 +1255,15 @@ EFD.World = (function () {
       const c = base + pcx + pcy * cols;
       if (dist[c] !== 0) { dist[c] = 0; q[tail++] = c; }
       // 플레이어 칸이 가구 가장자리에 걸려 막힌 칸이면 주변 빈칸에서도 출발
-      if (blk[c]) for (let r = 1, got = 0; r <= 2 && !got; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      // (칸이 비었어도 사방이 막힌 외딴 칸이면 마찬가지)
+      let lone = !blk[c];
+      for (let k = 0; k < 8 && lone; k++) {
+        const nx = pcx + DIRS[k][0], ny = pcy + DIRS[k][1];
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || blk[base + nx + ny * cols]) continue;
+        if (k >= 4 && (blk[base + nx + pcy * cols] || blk[base + pcx + ny * cols])) continue; // 모서리는 못 빠져나감
+        lone = false;
+      }
+      if (blk[c] || lone) for (let r = 1, got = 0; r <= 2 && !got; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const nx = pcx + dx, ny = pcy + dy;
         if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
         const ni = base + nx + ny * cols;
@@ -1166,7 +1316,8 @@ EFD.World = (function () {
     return { x: tx, y: ty, direct: false };
   }
 
-  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, stairs, destroyRect, clearArea, updateFlow, steer, index };
+  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, buildingOn, stairs, destroyRect, clearArea, updateFlow, steer, index,
+    toL, toW, frameOf, inside, center };
 })();
 
 if (typeof module !== "undefined") module.exports = EFD;

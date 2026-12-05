@@ -554,7 +554,8 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     EFD.World.rectsNear(s, e.x + wx * (e.r + 10), e.y + wy * (e.r + 10), e.r + 12, e.fl || 0, (q) => { if (!hit && q.hp && !q.dead) hit = q; });
     if (hit) damageObject(s, hit, e.r >= 25 ? 8 : 3, null);
     // (2) 옆으로 비켜서기: 번갈아 왼쪽/오른쪽, 오래 끼일수록 세게
-    const side = (e.id + e.stuck) % 2 ? 1 : -1, k = Math.min(260, 70 + e.stuck * 30) * (1 - cfg.kbRes * 0.7);
+    //     한쪽으로 세 번 연달아 비켜 보고 안 되면 반대쪽으로 (번갈아 하면 제자리에서 흔들리기만 함)
+    const side = (e.id + Math.floor(e.stuck / 3)) % 2 ? 1 : -1, k = Math.min(260, 70 + e.stuck * 30) * (1 - cfg.kbRes * 0.4);
     e.kx += -wy * side * k - wx * k * 0.3;
     e.ky += wx * side * k - wy * k * 0.3;
   }
@@ -642,7 +643,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   function damageObject(s, q, dmg, pid) {
     if (q.dead || !q.hp) return;
     q.hp -= dmg;
-    const cx = q.x + q.w / 2, cy = q.y + q.h / 2, fl = q.fl || 0;
+    const cc = EFD.World.center(s, q), cx = cc.x, cy = cc.y, fl = q.fl || 0;
     ev(s, { t: "objhit", id: q.id, k: q.k, x: cx, y: cy, fl });
     if (q.hp > 0) return;
     EFD.World.destroyRect(s, q);
