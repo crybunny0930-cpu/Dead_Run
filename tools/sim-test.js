@@ -1,5 +1,6 @@
 // 화면 없이 게임 규칙만 돌려보는 테스트 (node tools/sim-test.js)
 require("../js/config.js");
+require("../js/world.js");
 const EFD = require("../js/sim.js");
 const C = EFD.CONFIG, Sim = EFD.Sim;
 

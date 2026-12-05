@@ -64,12 +64,15 @@ EFD.Render = (function () {
     decor = [];
     let s = seed || 1;
     const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < 420; i++) {
+    const T = C.TOWN, tx1 = T.x0 + T.step * (T.n - 1), ty1 = T.y0 + T.step * (T.n - 1);
+    for (let i = 0; i < 1500; i++) {
       const k = r();
-      decor.push({
+      const d = {
         x: r() * C.WORLD_W, y: r() * C.WORLD_H, rot: r() * 6.28, s: 0.6 + r() * 0.8,
         k: k < 0.35 ? "crack" : k < 0.6 ? "pebble" : k < 0.78 ? "bone" : k < 0.92 ? "shrub" : "skull",
-      });
+      };
+      if (d.x > T.x0 - 80 && d.x < tx1 + 80 && d.y > T.y0 - 80 && d.y < ty1 + 80) continue; // 도시 안은 건너뜀
+      decor.push(d);
     }
     decorSeed = seed;
   }
@@ -189,6 +192,8 @@ EFD.Render = (function () {
     ctx.strokeRect(-7, -7, C.WORLD_W + 14, C.WORLD_H + 14);
 
     for (const d of decor) if (inView(d.x, d.y, 30)) drawDecor(d);
+    const rIn = (x, y, w, h) => x < cam.x + vw && x + w > cam.x - vw && y < cam.y + vh && y + h > cam.y - vh;
+    drawTown(state, rIn);
 
     for (const d of decals) {
       if (!inView(d.x, d.y, d.r)) continue;
@@ -221,6 +226,7 @@ EFD.Render = (function () {
 
     // 장애물
     for (const o of state.obstacles) if (inView(o.x, o.y, o.r * 1.4)) drawObstacle(o);
+    drawRects(state, rIn);
 
     // 좀비
     for (const e of state.enemies) if (inView(e.x, e.y, e.r + 20)) drawEnemy(e, state);
@@ -244,6 +250,7 @@ EFD.Render = (function () {
     }
 
     drawParticles(dt);
+    drawRoofs(state, rIn, dt);
     drawTexts(dt);
     ctx.restore();
 
@@ -263,6 +270,294 @@ EFD.Render = (function () {
     if (boss) edgeArrow(boss.x, boss.y, "#ff4a3a", "알파");
 
     if (opts.touch) drawSticks();
+    if (opts.map) drawMap(state);
+  }
+
+  // ── 도시 그리기 ─────────────────────────────────────────
+  const GROUND = { yard: "#a59566", concrete: "#958c7f", asphalt: "#55504a", dirt: "#a98b5e" };
+  const FLOOR = { house: "#80634a", mart: "#d2ccbd", shop: "#b8ab95", gas: "#bdb5a6" };
+  const ROOF = { house: ["#7a3b2e", "#a2513d"], mart: ["#5f6b70", "#7d8a90"], shop: ["#4f5d4a", "#6d7d65"], gas: ["#8a2f2a", "#b0443a"] };
+  const SHOP_ROOF = [["#4f5d4a", "#6d7d65"], ["#5a4a6b", "#76628c"], ["#6b5a3a", "#8c7650"], ["#3e5a6b", "#577a8c"], ["#6b3e4a", "#8c5664"]];
+  const roofA = {};
+  let canopyA = 1;
+
+  function drawTown(state, rIn) {
+    const T = C.TOWN;
+    // 구역 바닥 + 인도
+    for (const b of state.blocks) {
+      if (!rIn(b.x - T.side, b.y - T.side, b.w + T.side * 2, b.h + T.side * 2)) continue;
+      ctx.fillStyle = "#a39a8b";
+      ctx.fillRect(b.x - T.side, b.y - T.side, b.w + T.side * 2, b.h + T.side * 2);
+      ctx.fillStyle = GROUND[b.ground] || GROUND.dirt;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      if (b.ground === "yard") {
+        ctx.fillStyle = "rgba(90,110,50,0.18)";
+        for (let i = 0; i < 14; i++) ctx.fillRect(b.x + ((i * 97) % b.w), b.y + ((i * 173) % b.h), 40, 26);
+      }
+    }
+    // 도로
+    for (const r of state.roads) {
+      if (!rIn(r.x, r.y, r.w, r.h)) continue;
+      ctx.fillStyle = "#4b4742";
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
+    ctx.strokeStyle = "rgba(230,200,90,0.55)";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([34, 30]);
+    const cross = [];
+    for (let i = 0; i < T.n; i++) cross.push(T.x0 + i * T.step);
+    for (const r of state.roads) {
+      if (!rIn(r.x, r.y, r.w, r.h)) continue;
+      ctx.beginPath();
+      if (r.v) {
+        const x = r.x + r.w / 2;
+        let y = r.y;
+        for (const c of cross.concat([r.y + r.h])) {
+          const e = Math.min(c - T.roadW / 2, r.y + r.h);
+          if (e > y) { ctx.moveTo(x, y); ctx.lineTo(x, e); }
+          y = Math.max(y, c + T.roadW / 2);
+        }
+      } else {
+        const y = r.y + r.h / 2;
+        let x = r.x;
+        for (const c of cross.concat([r.x + r.w])) {
+          const e = Math.min(c - T.roadW / 2, r.x + r.w);
+          if (e > x) { ctx.moveTo(x, y); ctx.lineTo(e, y); }
+          x = Math.max(x, c + T.roadW / 2);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // 주차장 칸
+    ctx.strokeStyle = "rgba(240,235,220,0.45)";
+    ctx.lineWidth = 2;
+    for (const l of state.lots) {
+      if (!rIn(l.x, l.y, l.w, l.h)) continue;
+      ctx.fillStyle = "rgba(60,55,50,0.55)";
+      ctx.fillRect(l.x, l.y, l.w, l.h);
+      ctx.beginPath();
+      const deep = Math.min(80, l.h / 2 - 6);
+      for (let x = l.x + 10; x < l.x + l.w - 10; x += 56) {
+        ctx.moveTo(x, l.y + 4); ctx.lineTo(x, l.y + 4 + deep);
+        ctx.moveTo(x, l.y + l.h - 4); ctx.lineTo(x, l.y + l.h - 4 - deep);
+      }
+      ctx.stroke();
+    }
+    // 건물 그림자 + 바닥
+    for (const b of state.buildings) {
+      if (!rIn(b.x, b.y, b.w + 14, b.h + 14)) continue;
+      ctx.fillStyle = "rgba(20,12,5,0.3)";
+      ctx.fillRect(b.x + 10, b.y + 12, b.w, b.h);
+      ctx.fillStyle = FLOOR[b.kind] || "#999";
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      if (b.kind === "mart" || b.kind === "gas") {
+        ctx.strokeStyle = "rgba(0,0,0,0.07)"; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = b.x + 40; x < b.x + b.w; x += 40) { ctx.moveTo(x, b.y); ctx.lineTo(x, b.y + b.h); }
+        for (let y = b.y + 40; y < b.y + b.h; y += 40) { ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y); }
+        ctx.stroke();
+      } else if (b.kind === "house") {
+        ctx.strokeStyle = "rgba(0,0,0,0.12)"; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let y = b.y + 18; y < b.y + b.h; y += 18) { ctx.moveTo(b.x, y); ctx.lineTo(b.x + b.w, y); }
+        ctx.stroke();
+      }
+    }
+  }
+
+  // 벽·선반·가구
+  function drawRects(state, rIn) {
+    for (const r of state.rects) {
+      if (!rIn(r.x, r.y, r.w, r.h)) continue;
+      switch (r.k) {
+        case "wall":
+          ctx.fillStyle = "#3a2f28"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.fillStyle = "rgba(255,240,220,0.12)"; ctx.fillRect(r.x, r.y, r.w, Math.min(4, r.h));
+          break;
+        case "ruin":
+          ctx.fillStyle = "#6a584a"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.fillRect(r.x + 3, r.y + r.h, r.w, 4);
+          break;
+        case "shelf":
+          ctx.fillStyle = "#6e5c48"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          for (let i = 0; i < (r.w > r.h ? r.w : r.h) / 14; i++) {
+            ctx.fillStyle = ["#c0392b", "#e2b13c", "#3d8fb5", "#7db55a", "#e8e0d0"][(i * 7 + (r.x | 0)) % 5];
+            if (r.h > r.w) ctx.fillRect(r.x + 4, r.y + 4 + i * 14, r.w - 8, 9);
+            else ctx.fillRect(r.x + 4 + i * 14, r.y + 4, 9, r.h - 8);
+          }
+          break;
+        case "fridge":
+          ctx.fillStyle = "#a8c8d4"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.strokeStyle = "#5f7f8a"; ctx.lineWidth = 2; ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+          break;
+        case "counter":
+          ctx.fillStyle = "#6b4f38"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.fillStyle = "#2a2a2a"; ctx.fillRect(r.x + r.w - 20, r.y + 4, 14, 10);
+          break;
+        case "bed":
+          ctx.fillStyle = "#9b4d40"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.fillStyle = "#e8dcc8";
+          if (r.w > r.h) ctx.fillRect(r.x + 3, r.y + 3, 14, r.h - 6); else ctx.fillRect(r.x + 3, r.y + 3, r.w - 6, 14);
+          break;
+        case "table":
+          ctx.fillStyle = "#5e4128"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.fillStyle = "rgba(255,230,190,0.15)"; ctx.fillRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8);
+          break;
+        case "pump":
+          ctx.fillStyle = "#b8342a"; ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.fillStyle = "#f0e6d0"; ctx.fillRect(r.x + 4, r.y + 5, r.w - 8, 8);
+          break;
+        default:
+          ctx.fillStyle = "#555"; ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
+    }
+  }
+
+  // 지붕: 내가 들어간 건물만 투명해져서 안이 보임
+  function drawRoofs(state, rIn, dt) {
+    const me = state.players[localPid];
+    const k = 1 - Math.exp(-10 * dt);
+    for (const b of state.buildings) {
+      const inside = me && me.x > b.x && me.x < b.x + b.w && me.y > b.y && me.y < b.y + b.h;
+      const cur = roofA[b.id] === undefined ? 1 : roofA[b.id];
+      const a = (roofA[b.id] = cur + ((inside ? 0 : 1) - cur) * (dt ? k : 1));
+      if (a < 0.02 || !rIn(b.x - 6, b.y - 6, b.w + 12, b.h + 12)) continue;
+      const col = b.kind === "shop" ? SHOP_ROOF[b.id % SHOP_ROOF.length] : ROOF[b.kind] || ROOF.house;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = col[0];
+      ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
+      ctx.fillStyle = col[1];
+      if (b.kind === "house") {
+        // 박공지붕: 가운데 용마루
+        if (b.w >= b.h) { ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, (b.h + 12) / 2); }
+        else { ctx.fillRect(b.x - 6, b.y - 6, (b.w + 12) / 2, b.h + 12); }
+        ctx.strokeStyle = "rgba(0,0,0,0.18)"; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let y = b.y; y < b.y + b.h; y += 12) { ctx.moveTo(b.x - 6, y); ctx.lineTo(b.x + b.w + 6, y); }
+        ctx.stroke();
+      } else {
+        ctx.fillRect(b.x + 4, b.y + 4, b.w - 8, b.h - 8);
+        ctx.fillStyle = "rgba(0,0,0,0.15)";
+        for (let x = b.x + 30; x < b.x + b.w - 30; x += 90) ctx.fillRect(x, b.y + 20, 34, 24); // 환풍기
+      }
+      if (b.kind !== "house") {
+        const fs = b.kind === "mart" ? 34 : b.kind === "gas" ? 18 : Math.max(13, Math.min(20, b.w / 6));
+        ctx.font = `900 ${fs}px sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillText(b.name, b.x + b.w / 2 + 2, b.y + b.h / 2 + 2);
+        ctx.fillStyle = b.kind === "mart" ? "#ffd35a" : "#f1e4cc";
+        ctx.fillText(b.name, b.x + b.w / 2, b.y + b.h / 2);
+        ctx.textBaseline = "alphabetic";
+      }
+      ctx.globalAlpha = 1;
+    }
+    // 주유소 지붕
+    for (const c of state.canopies) {
+      if (!rIn(c.x, c.y, c.w, c.h)) continue;
+      const under = me && me.x > c.x && me.x < c.x + c.w && me.y > c.y && me.y < c.y + c.h;
+      canopyA += ((under ? 0.25 : 0.9) - canopyA) * (dt ? 1 - Math.exp(-10 * dt) : 1);
+      ctx.globalAlpha = canopyA;
+      ctx.fillStyle = "#d8d2c4"; ctx.fillRect(c.x, c.y, c.w, c.h);
+      ctx.fillStyle = "#b0443a"; ctx.fillRect(c.x, c.y, c.w, 18); ctx.fillRect(c.x, c.y + c.h - 18, c.w, 18);
+      ctx.fillStyle = "#fff"; ctx.font = "900 15px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("GAS · 주유소", c.x + c.w / 2, c.y + 14);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ── 지도 (M키) ─────────────────────────────────────────
+  let mapCache = null, mapKey = "";
+  const MAP_COL = { house: "#b4664f", mart: "#e0b84a", shop: "#7fae6a", gas: "#d9574a" };
+  function buildMap(state, size) {
+    const c = document.createElement("canvas");
+    c.width = c.height = Math.round(size * dpr);
+    const g = c.getContext("2d");
+    g.scale((size * dpr) / C.WORLD_W, (size * dpr) / C.WORLD_H);
+    g.fillStyle = "#b8925f"; g.fillRect(0, 0, C.WORLD_W, C.WORLD_H);
+    for (const b of state.blocks) { g.fillStyle = GROUND[b.ground]; g.fillRect(b.x - 10, b.y - 10, b.w + 20, b.h + 20); }
+    g.fillStyle = "#3d3a36";
+    for (const r of state.roads) g.fillRect(r.x, r.y, r.w, r.h);
+    g.fillStyle = "#4e4a45";
+    for (const l of state.lots) g.fillRect(l.x, l.y, l.w, l.h);
+    for (const b of state.buildings) { g.fillStyle = MAP_COL[b.kind] || "#999"; g.fillRect(b.x, b.y, b.w, b.h); }
+    g.fillStyle = "#d9574a";
+    for (const cp of state.canopies) g.fillRect(cp.x, cp.y, cp.w, cp.h);
+    g.fillStyle = "#6d5a47";
+    for (const o of state.obstacles) if (o.k === "rock") { g.beginPath(); g.arc(o.x, o.y, o.r, 0, 6.28); g.fill(); }
+    g.fillStyle = "#6b3a22";
+    for (const o of state.obstacles) if (o.k === "wreck") g.fillRect(o.x - 20, o.y - 20, 40, 40);
+    // 이름표
+    const k = C.WORLD_W / size;
+    g.textAlign = "center"; g.textBaseline = "middle";
+    for (const b of state.buildings) {
+      if (size < 520 || b.kind !== "mart") continue;
+      g.font = `900 ${11 * k}px sans-serif`;
+      g.fillStyle = "#000"; g.fillText(b.name, b.x + b.w / 2 + 1.5 * k, b.y + b.h / 2 + 1.5 * k);
+      g.fillStyle = "#fff"; g.fillText(b.name, b.x + b.w / 2, b.y + b.h / 2);
+    }
+    return c;
+  }
+
+  function drawMap(state) {
+    const size = Math.floor(Math.min(W - 24, H - 40));
+    const key = state.seed + "|" + size + "|" + dpr + "|" + state.rects.length;
+    if (key !== mapKey) { mapCache = buildMap(state, size); mapKey = key; }
+    const ox = Math.round((W - size) / 2), oy = Math.round((H - size) / 2);
+    const sc = size / C.WORLD_W;
+    ctx.fillStyle = "rgba(8,5,3,0.78)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(mapCache, ox, oy, size, size);
+    ctx.strokeStyle = "#d99a3a"; ctx.lineWidth = 2; ctx.strokeRect(ox - 1, oy - 1, size + 2, size + 2);
+    ctx.save();
+    ctx.translate(ox, oy); ctx.scale(sc, sc);
+    // 좀비
+    ctx.fillStyle = "rgba(255,60,40,0.85)";
+    const zr = Math.max(14, 2.2 / sc);
+    for (const e of state.enemies) ctx.fillRect(e.x - zr / 2, e.y - zr / 2, zr, zr);
+    // 탈출 지점
+    const z = state.escape;
+    if (z) {
+      ctx.strokeStyle = "#7dffb0"; ctx.lineWidth = 5 / sc;
+      ctx.beginPath(); ctx.arc(z.x, z.y, z.r + (6 + Math.sin(t * 5) * 3) / sc, 0, 6.28); ctx.stroke();
+      ctx.fillStyle = "#7dffb0"; ctx.font = `900 ${14 / sc}px sans-serif`; ctx.textAlign = "center";
+      ctx.fillText("탈출", z.x, z.y - z.r - 16 / sc);
+    }
+    const boss = state.boss && state.enemies.find((e) => e.id === state.boss);
+    if (boss) { ctx.fillStyle = "#ff2a1a"; ctx.beginPath(); ctx.arc(boss.x, boss.y, 9 / sc, 0, 6.28); ctx.fill(); }
+    // 플레이어
+    for (const id in state.players) {
+      const p = state.players[id];
+      if (!p.alive) continue;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a); ctx.scale(1 / sc, 1 / sc);
+      ctx.fillStyle = id === localPid ? "#fff36a" : "#7fc4ff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(-7, -7); ctx.lineTo(-3, 0); ctx.lineTo(-7, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    // 지금 보이는 범위
+    ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 1.5 / sc;
+    ctx.strokeRect(cam.x - W / zoom / 2, cam.y - H / zoom / 2, W / zoom, H / zoom);
+    ctx.restore();
+    // 제목·범례: 지도 양옆 빈 공간에 세로로
+    const side = ox - 16;
+    ctx.textBaseline = "middle";
+    if (side >= 70) {
+      ctx.textAlign = "right";
+      ctx.font = "900 18px sans-serif"; ctx.fillStyle = "#d99a3a";
+      ctx.fillText("지도", ox - 14, oy + 14);
+      ctx.font = "700 12px sans-serif"; ctx.fillStyle = "#a8957a";
+      const hint = EFD.Input.isTouch ? ["지도 버튼으로 닫기"] : ["M 키로 닫기", "게임은 계속 진행 중"];
+      hint.forEach((h, i) => ctx.fillText(h, ox - 14, oy + 38 + i * 16));
+      const legend = [["#fff36a", "나"], ["#e0b84a", "마트"], ["#7fae6a", "상가"], ["#b4664f", "주택"], ["#d9574a", "주유소"], ["#ff3c28", "좀비"], ["#7dffb0", "탈출"]];
+      ctx.textAlign = "left"; ctx.font = "700 13px sans-serif";
+      legend.forEach(([c, label], i) => {
+        const ly = oy + (EFD.Input.isTouch ? 70 : 14) + i * 22;
+        ctx.fillStyle = c; ctx.fillRect(ox + size + 14, ly - 5, 11, 11);
+        ctx.fillStyle = "#f1e4cc"; ctx.fillText(label, ox + size + 31, ly);
+      });
+    }
+    ctx.textBaseline = "alphabetic";
   }
 
   function drawDecor(d) {

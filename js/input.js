@@ -115,11 +115,12 @@ EFD.Input = (function () {
         dash: !!((gp.buttons[0] && gp.buttons[0].pressed) || (gp.buttons[4] && gp.buttons[4].pressed) || (gp.buttons[6] && gp.buttons[6].pressed)),
         reload: !!(gp.buttons[2] && gp.buttons[2].pressed),
         pause: !!(gp.buttons[9] && gp.buttons[9].pressed),
+        map: !!(gp.buttons[8] && gp.buttons[8].pressed),
       };
     }
     return null;
   }
-  let padPrev = { dash: false, reload: false, pause: false };
+  let padPrev = { dash: false, reload: false, pause: false, map: false };
 
   /**
    * 현재 입력을 명령으로 만듭니다.
@@ -157,6 +158,7 @@ EFD.Input = (function () {
       if (pad.dash && !padPrev.dash) dashLatch = true;
       if (pad.reload && !padPrev.reload) reloadLatch = true;
       if (pad.pause && !padPrev.pause && EFD.Input.onPadPause) EFD.Input.onPadPause();
+      if (pad.map && !padPrev.map && EFD.Input.onPadMap) EFD.Input.onPadMap();
       padPrev = pad;
     }
 
@@ -171,5 +173,6 @@ EFD.Input = (function () {
     get isTouch() { return isTouch; },
     get usingPad() { return !!readPad(); },
     onPadPause: null,
+    onPadMap: null,
   };
 })();

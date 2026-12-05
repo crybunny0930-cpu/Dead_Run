@@ -32,6 +32,7 @@
   let acc = 0, last = performance.now();
   let endTimer = 0;
   let choiceShownAt = 0;
+  let mapOpen = false;    // M키 지도 (열려 있어도 게임은 계속 진행 — 하드코어)
 
   // ── 화면 전환 ─────────────────────────────────────────
   const screens = ["title", "shop", "howto", "result", "pause", "levelup"];
@@ -63,7 +64,7 @@
     R.setLocal(PID);
     R.reset(state);
     I.releaseAll();
-    mode = "play"; paused = false; endTimer = 0; acc = 0;
+    mode = "play"; paused = false; endTimer = 0; acc = 0; setMap(false);
     save.best.runs++; store();
     document.body.classList.add("playing");
     show(null);
@@ -100,7 +101,7 @@
       if (endTimer > 1.8) finishRun();
     }
 
-    R.draw(state, frozen ? 0 : dt, { touch: I.isTouch });
+    R.draw(state, frozen ? 0 : dt, { touch: I.isTouch, map: mapOpen && mode === "play" });
     updateHud(me);
   }
 
@@ -182,6 +183,8 @@
     for (let i = 0; i < me.maxHp; i++) hp += `<span class="${i < me.hp ? "" : "e"}">❤️</span>`;
     setHtml("hp", hp);
     setText("lvl", String(me.level));
+    const here = me.alive ? EFD.World.buildingAt(state, me.x, me.y) : null;
+    setText("loc", here ? "📍 " + here.name : "");
     $("xpfill").style.width = Math.min(100, (me.xp / me.xpNext) * 100) + "%";
     setText("kills", String(me.kills));
     setText("scrap", String(state.scrap));
@@ -265,11 +268,25 @@
   $("btnQuit").onclick = () => { A.ui(); $("pause").hidden = true; paused = false; finishRun(true); };
   $("btnPause").onclick = () => setPause(true);
   I.onPadPause = () => setPause(!paused);
+  I.onPadMap = () => toggleMap();
+  function setMap(v) {
+    mapOpen = v;
+    document.body.classList.toggle("mapopen", v);
+    $("btnMap").classList.toggle("on", v);
+  }
+  function toggleMap() {
+    if (mode !== "play" || paused || !$("levelup").hidden) return;
+    setMap(!mapOpen);
+    A.ui();
+  }
+  $("btnMap").addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); toggleMap(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden && mode === "play" && !paused) setPause(true); });
 
   window.addEventListener("keydown", (e) => {
+    if (mode === "play" && e.code === "KeyM") toggleMap();
     if (mode === "play" && (e.code === "Escape" || e.code === "KeyP")) {
       if (!$("levelup").hidden) return;
+      if (mapOpen && e.code === "Escape") { setMap(false); return; }
       setPause(!paused);
     }
     if (!$("levelup").hidden && /^Digit[1-3]$/.test(e.code)) pickChoice(+e.code.slice(5) - 1);
@@ -280,6 +297,7 @@
   function finishRun(quit) {
     if (mode !== "play") return;
     mode = "over";
+    setMap(false);
     const me = state.players[PID];
     const won = state.phase === "won";
     const reached = state.phase === "escape" || won ? C.WAVES.length : state.wave + 1;

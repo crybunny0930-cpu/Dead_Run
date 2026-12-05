@@ -90,6 +90,11 @@ body.choosing #banner{opacity:0}
 #banner.green{color:var(--green)}
 #btnPause{pointer-events:auto;position:fixed;top:max(10px,env(safe-area-inset-top));right:50%;transform:translateX(120px);width:38px;height:38px;border:2px solid var(--line);background:#1f1813cc;font-weight:900;display:none}
 body.touch #btnPause{display:block}
+#btnMap{pointer-events:auto;position:fixed;top:max(10px,env(safe-area-inset-top));right:50%;transform:translateX(166px);height:38px;padding:0 10px;border:2px solid var(--line);background:#1f1813cc;font-weight:900;font-size:13px;display:none;z-index:12}
+body.touch.playing #btnMap{display:block}
+#btnMap.on{background:#d99a3a;color:#1a1208;border-color:#d99a3a}
+body.mapopen .hudc,body.mapopen #ammo,body.mapopen #dashcd,body.mapopen #banner,body.mapopen .touchHint,body.mapopen .hudr{visibility:hidden}
+#loc{font-weight:800;font-size:13px;color:#ffe08a;text-shadow:0 1px 2px #000;min-height:18px}
 
 /* 터치 버튼 */
 #touchBtns{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:11;display:none;gap:12px;align-items:flex-end}
@@ -140,7 +145,7 @@ body.touch .card .key{display:none}
 <div id="hud" hidden>
   <div id="xpbar"><i id="xpfill"></i></div>
   <div class="hudtop">
-    <div class="hudl"><div id="hp"></div><div class="lv">Lv <span id="lvl">1</span></div></div>
+    <div class="hudl"><div id="hp"></div><div class="lv">Lv <span id="lvl">1</span></div><div id="loc"></div></div>
     <div class="hudc"><div id="wave">웨이브 1 / 10</div><div id="timer">0:30</div>
       <div id="bossbar" hidden>알파 좀비<div><i id="bossfill"></i></div></div>
       <div id="escbar" hidden><span id="esclabel">탈출 지점으로!</span><div><i id="escfill"></i></div></div>
@@ -154,6 +159,7 @@ body.touch .card .key{display:none}
   <div class="touchHint" id="hintR">오른쪽 드래그: 조준·사격 →<br>(손 떼면 자동 조준)</div>
 </div>
 <button id="btnPause" aria-label="일시정지">II</button>
+<button id="btnMap" aria-label="지도">🗺️ 지도</button>
 <div id="touchBtns"><button id="btnReload">장전</button><button id="btnDash">대시</button></div>
 
 <!-- ── 레벨업 ── -->
@@ -183,7 +189,7 @@ body.touch .card .key{display:none}
 <div id="title" class="screen">
   <div class="panel">
     <h1>ESCAPE<br>FROM DEATH<small>데 드 런</small></h1>
-    <p class="sub">모래폭풍 너머, 좀비가 들끓는 사막. 10번의 습격을 버티고 구조 트럭까지 살아서 도착하라.<br>체력은 단 3칸. 죽으면 처음부터.</p>
+    <p class="sub">모래폭풍 너머, 좀비가 점령한 사막 도시. 집과 마트, 상가 골목을 누비며 10번의 습격을 버티고 구조 트럭까지 살아서 도착하라.<br>체력은 단 3칸. 죽으면 처음부터.</p>
     <button class="btn main" id="btnStart">출격</button>
     <button class="btn" id="btnShop">영구 강화 <span id="titleScrap"></span></button>
     <button class="btn" id="btnHow">조작법 · 좀비 도감</button>
@@ -212,13 +218,14 @@ body.touch .card .key{display:none}
       <span>🖱️ 마우스</span><span>조준 · 왼쪽 클릭(누르고 있기) 사격</span>
       <span><kbd>Space</kbd> / <kbd>Shift</kbd> / 우클릭</span><span>대시 (순간 무적)</span>
       <span><kbd>R</kbd></span><span>재장전 (탄이 떨어지면 자동)</span>
+      <span><kbd>M</kbd></span><span>지도 열기/닫기 (지도를 보는 동안에도 좀비는 움직입니다)</span>
       <span><kbd>Esc</kbd> / <kbd>P</kbd></span><span>일시정지</span>
       <span>📱 터치</span><span>화면 왼쪽 드래그 = 이동, 오른쪽 드래그 = 조준·사격. 손을 떼면 가까운 좀비를 자동 조준·사격</span>
-      <span>🎮 게임패드</span><span>왼쪽 스틱 이동 · 오른쪽 스틱 조준 · RT 사격 · A/LB 대시 · X 재장전</span>
+      <span>🎮 게임패드</span><span>왼쪽 스틱 이동 · 오른쪽 스틱 조준 · RT 사격 · A/LB 대시 · X 재장전 · Back 지도</span>
     </div>
     <h2>좀비 도감</h2>
     <div class="zlist" id="zlist"></div>
-    <p class="sub">💡 폭탄 좀비는 죽을 때도 터집니다. 가까이서 쏘지 마세요. 대시 중엔 무적이니 포위되면 대시로 빠져나가세요.</p>
+    <p class="sub">💡 폭탄 좀비는 죽을 때도 터집니다. 가까이서 쏘지 마세요. 대시 중엔 무적이니 포위되면 대시로 빠져나가세요. 건물에 숨어도 좀비는 문을 찾아 들어옵니다. 지붕 아래 좀비는 들어가기 전까지 보이지 않아요.</p>
     <button class="btn" id="btnHowBack">돌아가기</button>
   </div>
 </div>
@@ -238,6 +245,7 @@ body.touch .card .key{display:none}
 </div>
 
 <script src="js/config.js"></script>
+<script src="js/world.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/input.js"></script>
 <script src="js/render.js"></script>

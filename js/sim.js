@@ -58,14 +58,14 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       bullets: [],
       ebullets: [],
       gems: [],
-      obstacles: [],
+      obstacles: [],          // 바위·폐차 (원형) — 나머지 맵 데이터는 world.js가 채움
       escape: null,
       boss: null,             // 보스 id
       bossKilled: false,
       scrap: 0,               // 이번 판에서 모은 고철
       events: [],
     };
-    genObstacles(s);
+    EFD.World.generate(s, rnd);
     const list = opts.players && opts.players.length ? opts.players : [{ id: "p1", name: "생존자" }];
     list.forEach((pl, i) => {
       const ang = (i / list.length) * TAU;
@@ -74,21 +74,6 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     });
     ev(s, { t: "wave", n: 1 });
     return s;
-  }
-
-  function genObstacles(s) {
-    const cx = C.WORLD_W / 2, cy = C.WORLD_H / 2;
-    let tries = 0;
-    while (s.obstacles.length < 42 && tries++ < 2000) {
-      const r = rrange(s, 26, 78);
-      const x = rrange(s, 120, C.WORLD_W - 120);
-      const y = rrange(s, 120, C.WORLD_H - 120);
-      if (Math.hypot(x - cx, y - cy) < 320) continue;
-      let ok = true;
-      for (const o of s.obstacles) if (Math.hypot(o.x - x, o.y - y) < o.r + r + 90) { ok = false; break; }
-      if (!ok) continue;
-      s.obstacles.push({ x, y, r, k: rnd(s) < 0.25 ? "wreck" : "rock", rot: rnd(s) * TAU });
-    }
   }
 
   function makePlayer(s, info, x, y) {
@@ -215,28 +200,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       }
   }
 
-  // ── 충돌 보조 ─────────────────────────────────────────
-  function pushOutObstacles(s, o) {
-    for (const ob of s.obstacles) {
-      const dx = o.x - ob.x, dy = o.y - ob.y;
-      const min = ob.r + o.r;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < min * min) {
-        const d = Math.sqrt(d2) || 0.01;
-        o.x = ob.x + (dx / d) * min;
-        o.y = ob.y + (dy / d) * min;
-      }
-    }
-    o.x = clamp(o.x, o.r, C.WORLD_W - o.r);
-    o.y = clamp(o.y, o.r, C.WORLD_H - o.r);
-  }
-  function hitsObstacle(s, x, y, r) {
-    for (const ob of s.obstacles) {
-      const dx = x - ob.x, dy = y - ob.y, m = ob.r + r;
-      if (dx * dx + dy * dy < m * m) return true;
-    }
-    return false;
-  }
+  // ── 충돌 보조 (실제 계산은 world.js) ─────────────────────
+  const pushOutObstacles = (s, o) => EFD.World.pushOut(s, o);
+  const hitsObstacle = (s, x, y, r) => EFD.World.blocked(s, x, y, r);
   function livingPlayers(s) {
     const out = [];
     for (const id in s.players) if (s.players[id].alive) out.push(s.players[id]);
@@ -269,6 +235,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     }
 
     updateDirector(s);
+    EFD.World.updateFlow(s);
     buildGrid(s);
     for (const e of s.enemies) if (!e.dead) updateEnemy(s, e);
     separateEnemies(s);
@@ -427,18 +394,20 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     ps.forEach((p) => { cx += p.x; cy += p.y; });
     cx /= ps.length || 1; cy /= ps.length || 1;
     const E = C.ESCAPE;
-    let x = C.WORLD_W / 2, y = C.WORLD_H / 2, best = -1;
-    for (let i = 0; i < 40; i++) {
-      const a = rnd(s) * TAU;
-      const tx = clamp(cx + Math.cos(a) * E.zoneDist, 260, C.WORLD_W - 260);
-      const ty = clamp(cy + Math.sin(a) * E.zoneDist, 260, C.WORLD_H - 260);
-      if (hitsObstacle(s, tx, ty, E.zoneR)) continue;
-      const d = Math.hypot(tx - cx, ty - cy);
-      if (d > best) { best = d; x = tx; y = ty; }
-      if (d > E.zoneDist * 0.85) break;
+    let x = -1, y = -1;
+    for (let i = 0; i < 400; i++) {
+      const a = rnd(s) * TAU, d = E.zoneDist * rrange(s, 0.8, 1.3);
+      const tx = clamp(cx + Math.cos(a) * d, 300, C.WORLD_W - 300);
+      const ty = clamp(cy + Math.sin(a) * d, 300, C.WORLD_H - 300);
+      if (hitsObstacle(s, tx, ty, E.zoneR) || EFD.World.buildingAt(s, tx, ty, E.zoneR)) continue;
+      x = tx; y = ty;
+      break;
     }
-    // 탈출 지점 위 장애물 제거 (안전장치)
-    s.obstacles = s.obstacles.filter((o) => Math.hypot(o.x - x, o.y - y) > o.r + E.zoneR);
+    if (x < 0) {
+      // 빈 땅이 없으면 그 자리 건물을 치움 (안전장치)
+      x = clamp(cx + E.zoneDist, 300, C.WORLD_W - 300); y = cy;
+      EFD.World.clearArea(s, x, y, E.zoneR);
+    }
     s.escape = { x, y, r: E.zoneR, hold: 0, need: E.holdTime };
     ev(s, { t: "escape", x, y });
     const boss = spawnEnemy(s, "alpha");
@@ -454,7 +423,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       if (!ps.length) return null;
       const p = ps[Math.floor(rnd(s) * ps.length)];
       let ok = false;
-      for (let i = 0; i < 10 && !ok; i++) {
+      for (let i = 0; i < 16 && !ok; i++) {
         const a = rnd(s) * TAU, d = rrange(s, C.SPAWN_DIST_MIN, C.SPAWN_DIST_MAX);
         x = clamp(p.x + Math.cos(a) * d, cfg.r + 5, C.WORLD_W - cfg.r - 5);
         y = clamp(p.y + Math.sin(a) * d, cfg.r + 5, C.WORLD_H - cfg.r - 5);
@@ -485,17 +454,22 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     if (p) {
       const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1;
       const ux = dx / d, uy = dy / d;
+      // 길찾기: 벽에 막혀 있으면 문 쪽으로 돌아가는 방향(wx, wy)
+      const path = EFD.World.steer(s, e, p);
+      let wx = ux, wy = uy;
+      if (!path.direct) { const tx = path.x - e.x, ty = path.y - e.y, tl = Math.hypot(tx, ty) || 1; wx = tx / tl; wy = ty / tl; }
       switch (e.type) {
         case "bomber":
           if (e.fuse > 0) {
             e.fuse -= DT;
             if (e.fuse <= 0) { killEnemy(s, e, null); return; }
           } else {
-            mvx = ux * e.spd; mvy = uy * e.spd;
+            mvx = wx * e.spd; mvy = wy * e.spd;
             if (d < cfg.triggerDist + p.r) { e.fuse = cfg.fuse; ev(s, { t: "fuse", x: e.x, y: e.y }); }
           }
           break;
         case "spitter": {
+          if (!path.direct) { mvx = wx * e.spd; mvy = wy * e.spd; e.cd = Math.max(e.cd, 0.6); break; } // 안 보이면 다가가기만
           if (d > cfg.keepDist + 40) { mvx = ux * e.spd; mvy = uy * e.spd; }
           else if (d < cfg.keepDist - 60) { mvx = -ux * e.spd; mvy = -uy * e.spd; }
           else { mvx = -uy * e.spd * 0.5; mvy = ux * e.spd * 0.5; }
@@ -509,9 +483,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
         }
         case "alpha":
           if (e.st === "walk") {
-            mvx = ux * e.spd; mvy = uy * e.spd;
+            mvx = wx * e.spd; mvy = wy * e.spd;
             e.cd -= DT;
-            if (e.cd <= 0 && d < 650) { e.st = "windup"; e.t = 0.65; ev(s, { t: "roar", x: e.x, y: e.y }); }
+            if (e.cd <= 0 && d < 650 && path.direct) { e.st = "windup"; e.t = 0.65; ev(s, { t: "roar", x: e.x, y: e.y }); }
             e.sumT -= DT;
             if (e.sumT <= 0) {
               e.sumT = 9;
@@ -533,7 +507,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
           }
           break;
         default:
-          mvx = ux * e.spd; mvy = uy * e.spd;
+          mvx = wx * e.spd; mvy = wy * e.spd;
       }
     }
     // 넉백 감쇠
