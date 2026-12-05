@@ -50,47 +50,49 @@ EFD.CONFIG = {
 
   // ── 건물 안 사물 ──────────────────────────────────────
   //  hp: 체력 (0 = 부서지지 않음) / boom: 부서질 때 폭발
-  //  loot: 부서질 때 경험치 결정을 떨어뜨릴 확률
+  //  box: 보관함 (E로 열어서 안의 아이템을 꺼냄). 값 = 내용물 표(BOX) 이름. 부서지면 내용물이 바닥에 쏟아짐
   OBJECTS: {
     // 주택 - 거실
     sofa:      { name: "소파",       hp: 24 },
     armchair:  { name: "안락의자",   hp: 14 },
     tv:        { name: "TV",         hp: 6 },
     coffee:    { name: "거실 탁자",  hp: 12 },
-    bookshelf: { name: "책장",       hp: 28, loot: 0.2 },
+    bookshelf: { name: "책장",       hp: 28, box: "book" },
     plant:     { name: "화분",       hp: 4 },
     // 주택 - 주방
-    fridge:    { name: "냉장고",     hp: 50, loot: 0.3 },
+    fridge:    { name: "냉장고",     hp: 50, box: "fridge" },
     sink:      { name: "조리대",     hp: 0 },
     stove:     { name: "가스레인지", hp: 0 },
-    cupboard:  { name: "찬장",       hp: 16, loot: 0.2 },
+    cupboard:  { name: "찬장",       hp: 16, box: "kitchen" },
     gas:       { name: "가스통",     hp: 6, boom: true },
     table:     { name: "식탁",       hp: 16 },
     chair:     { name: "의자",       hp: 5 },
     // 주택 - 침실 / 욕실
     bed:       { name: "침대",       hp: 30 },
-    wardrobe:  { name: "옷장",       hp: 30, loot: 0.35 },
-    desk:      { name: "책상",       hp: 16, loot: 0.15 },
-    nightstand:{ name: "협탁",       hp: 8, loot: 0.2 },
+    wardrobe:  { name: "옷장",       hp: 30, box: "clothes" },
+    desk:      { name: "책상",       hp: 16, box: "desk" },
+    nightstand:{ name: "협탁",       hp: 8, box: "desk" },
     bathtub:   { name: "욕조",       hp: 0 },
     toilet:    { name: "변기",       hp: 0 },
     basin:     { name: "세면대",     hp: 0 },
     // 가게
-    shelf:     { name: "진열대",     hp: 40, loot: 0.25 },
-    counter:   { name: "계산대",     hp: 0 },
-    crate:     { name: "나무 상자",  hp: 12, loot: 0.5 },
+    shelf:     { name: "진열대",     hp: 40, box: "shop" },
+    counter:   { name: "계산대",     hp: 0, box: "shop" },
+    crate:     { name: "나무 상자",  hp: 12, box: "crate" },
     barrel:    { name: "드럼통",     hp: 10, boom: true },
     cart:      { name: "카트",       hp: 10 },
     rack:      { name: "옷걸이",     hp: 10 },
     washer:    { name: "세탁기",     hp: 0 },
     pc:        { name: "컴퓨터 책상", hp: 14 },
-    workbench: { name: "작업대",     hp: 0 },
-    gunrack:   { name: "총기 진열장", hp: 20, loot: 0.5 },
+    workbench: { name: "작업대",     hp: 0 },   // 근처에서 고급 제작 가능
+    barricade: { name: "바리케이드", hp: 45 },  // 제작해서 설치 (좀비가 두드려 부숨)
+    pbench:    { name: "작업대",     hp: 30 },  // 직접 설치한 작업대
+    gunrack:   { name: "총기 진열장", hp: 20, box: "gun" },
     oven:      { name: "오븐",       hp: 0 },
     machine:   { name: "커피 머신",  hp: 10 },
     mirror:    { name: "거울 선반",  hp: 8 },
     gym:       { name: "운동기구",   hp: 0 },
-    trash:     { name: "쓰레기통",   hp: 8 },
+    trash:     { name: "쓰레기통",   hp: 8, box: "trash" },
     bench:     { name: "벤치",       hp: 12 },
     door:      { name: "문",         hp: 30 },  // E키로 열고 닫음. 닫힌 문은 좀비가 두드려 부숨 (총으로도 부서짐)
     pump:      { name: "주유기",     hp: 0 },
@@ -114,7 +116,7 @@ EFD.CONFIG = {
     dashSpeed: 720,
     dashTime: 0.16,
     dashCd: 2.2,              // 대시 재사용 대기시간(초)
-    magnet: 90,               // 경험치를 끌어당기는 거리
+    bag: 8,                   // 기본 가방 칸 수 (가방 장비를 메면 늘어남)
   },
 
   // ── 아이템 ─────────────────────────────────────────────
@@ -149,24 +151,96 @@ EFD.CONFIG = {
     water:    { name: "생수",       icon: "💧", t: "food", food: 0,  water: 50, max: 5, w: 10 },
     soda:     { name: "탄산음료",   icon: "🥤", t: "food", food: 6,  water: 32, max: 5, w: 8 },
     bandage:  { name: "붕대",       icon: "🩹", t: "med", hp: 1, max: 6, w: 7 },
-    medkit:   { name: "구급상자",   icon: "⛑️", t: "med", hp: 3, max: 3, w: 2 },
+    medkit:   { name: "구급상자",   icon: "💊", t: "med", hp: 3, max: 3, w: 2 },
+    // 재료 (제작에 씀)
+    metal:    { name: "고철 조각",  icon: "🔩", t: "mat", max: 20, pack: [1, 3], w: 8 },
+    wood:     { name: "나무판",     icon: "🪵", t: "mat", max: 20, pack: [1, 3], w: 8 },
+    cloth:    { name: "천 조각",    icon: "🧶", t: "mat", max: 20, pack: [1, 3], w: 8 },
+    parts:    { name: "부품",       icon: "🔧", t: "mat", max: 20, pack: [1, 2], w: 5 },
+    // 장비 (slot: head 머리 / body 몸 / arms 팔 / legs 다리 / acc 보조)
+    //  def: 맞았을 때 막아낼 확률 (합쳐서 최대 65%) / dur: 막을 수 있는 횟수
+    cap:      { name: "야구 모자",  icon: "🧢", t: "wear", slot: "head", def: 0.05, dur: 5,  w: 5 },
+    helmet:   { name: "군용 헬멧",  icon: "🪖", t: "wear", slot: "head", def: 0.18, dur: 12, w: 2 },
+    jacket:   { name: "가죽 재킷",  icon: "🧥", t: "wear", slot: "body", def: 0.12, dur: 10, w: 4 },
+    vest:     { name: "방탄 조끼",  icon: "🦺", t: "wear", slot: "body", def: 0.25, dur: 18, w: 1.5 },
+    gloves:   { name: "전술 장갑",  icon: "🧤", t: "wear", slot: "arms", def: 0.05, dur: 10, reload: 0.8, melee: 1.15, w: 3 },
+    guard:    { name: "천 팔보호대", icon: "🦾", t: "wear", slot: "arms", def: 0.08, dur: 6, w: 2 },
+    pants:    { name: "군용 바지",  icon: "👖", t: "wear", slot: "legs", def: 0.1,  dur: 10, w: 3 },
+    shoes:    { name: "러닝화",     icon: "👟", t: "wear", slot: "legs", speed: 1.12, w: 3 },
+    pack_s:   { name: "작은 가방",  icon: "🎒", t: "wear", slot: "acc", bag: 4, w: 3 },
+    pack_l:   { name: "등산 배낭",  icon: "🧳", t: "wear", slot: "acc", bag: 8, w: 1 },
+    torch:    { name: "손전등",     icon: "🔦", t: "wear", slot: "acc", light: 1, w: 3 },
+    // 설치물 (하단 바에 들고 클릭하면 앞에 설치)
+    barricade:{ name: "나무 바리케이드", icon: "🚧", t: "build", max: 3, w: 0 },
+    pbench:   { name: "작업대 키트", icon: "🛠️", t: "build", max: 1, w: 0 },
+    spikes:   { name: "가시 덫",    icon: "📌", t: "build", max: 5, w: 0 },
+    // 무기 개조 부품 (작업대에서 청사진으로 제작 → 가방에서 무기를 고르고 "개조"로 장착. 무기마다 2칸)
+    //  for: gun 총·활 / melee 근접 / any 둘 다
+    m_mag:    { name: "확장 탄창",  icon: "📦", t: "mod", for: "gun",   desc: "탄창 +50%",                      fx: { mag: 1.5 } },
+    m_scope:  { name: "조준경",     icon: "🔭", t: "mod", for: "gun",   desc: "퍼짐 -50%, 사거리 +25%, 치명타 +10%", fx: { spread: 0.5, range: 1.25, crit: 0.1 } },
+    m_barrel: { name: "강화 총열",  icon: "💥", t: "mod", for: "gun",   desc: "피해 +25%",                      fx: { dmg: 1.25 } },
+    m_trigger:{ name: "속사 방아쇠", icon: "🔥", t: "mod", for: "gun",  desc: "연사 속도 +25%",                 fx: { rate: 1.25 } },
+    m_pierce: { name: "철갑탄 키트", icon: "🗡️", t: "mod", for: "gun",  desc: "관통 +1",                        fx: { pierce: 1 } },
+    m_fire:   { name: "소이 개조",  icon: "☄️", t: "mod", for: "gun",   desc: "명중 시 작은 폭발",               fx: { exp: 40 } },
+    m_blade:  { name: "날 강화",    icon: "⚔️", t: "mod", for: "melee", desc: "근접 피해 +35%",                 fx: { dmg: 1.35 } },
+    m_grip:   { name: "강화 손잡이", icon: "🛡️", t: "mod", for: "any",  desc: "넉백 +50%, 내구도 닳는 속도 절반", fx: { kb: 1.5, wear: 0.5 } },
   },
+  MOD_SLOTS: 2,               // 무기 하나에 다는 개조 부품 수
   START_GUNS: ["pistol", "pistol", "smg", "shotgun", "rifle", "bow"], // 시작 원거리 무기 (무작위)
-  INV_SIZE: 12,               // 가방 칸 수 (하단 바 2칸은 따로)
+  INV_SIZE: 18,               // 가방 칸 최대 수 (기본 PLAYER.bag칸 + 가방 장비)
+  // ── 제작 ──────────────────────────────────────────────
+  //  need: 재료 / n: 만들어지는 개수 / bench: 작업대 근처에서만 / bp: 청사진을 찾아야 만들 수 있음
+  RECIPES: [
+    { out: "bandage",   n: 1, need: { cloth: 2 } },
+    { out: "guard",     n: 1, need: { cloth: 3 } },
+    { out: "arrow",     n: 8, need: { wood: 1, metal: 1 } },
+    { out: "barricade", n: 1, need: { wood: 4, metal: 1 } },
+    { out: "spikes",    n: 2, need: { metal: 3, wood: 1 } },
+    { out: "pbench",    n: 1, need: { wood: 5, metal: 3, parts: 1 } },
+    { out: "spear",     n: 1, need: { wood: 2, metal: 1 }, bench: true },
+    { out: "molotov",   n: 1, need: { cloth: 1, soda: 1 }, bench: true },
+    { out: "a9",        n: 12, need: { metal: 2, parts: 1 }, bench: true },
+    { out: "a12",       n: 5, need: { metal: 2, parts: 1 }, bench: true },
+    { out: "grenade",   n: 1, need: { metal: 2, parts: 2 }, bench: true },
+    { out: "m_mag",     n: 1, need: { metal: 3, parts: 2 }, bench: true, bp: true },
+    { out: "m_scope",   n: 1, need: { metal: 1, parts: 3 }, bench: true, bp: true },
+    { out: "m_barrel",  n: 1, need: { metal: 4, parts: 1 }, bench: true, bp: true },
+    { out: "m_trigger", n: 1, need: { metal: 2, parts: 2 }, bench: true, bp: true },
+    { out: "m_pierce",  n: 1, need: { metal: 4, parts: 2 }, bench: true, bp: true },
+    { out: "m_fire",    n: 1, need: { metal: 2, parts: 3, cloth: 1 }, bench: true, bp: true },
+    { out: "m_blade",   n: 1, need: { metal: 3, wood: 1 }, bench: true, bp: true },
+    { out: "m_grip",    n: 1, need: { wood: 2, cloth: 2, metal: 1 }, bench: true, bp: true },
+  ],
+  BENCH_DIST: 110,            // 작업대에서 이 거리 안이면 작업대 제작 가능
+  TRAP: { r: 22, dmg: 4, uses: 20, slow: 0.4 }, // 가시 덫: 밟은 좀비에게 피해·감속, uses번 쓰면 사라짐
+  BP_CHANCE: 0.06,            // 보관함 하나에 청사진이 들어 있을 확률 (책상·책장·총포사는 2배)
+
+  // 보관함 종류별 내용물 (숫자 = 비중). "building"은 그 건물 종류(LOOT)를 따름
+  BOX: {
+    fridge:  { n: [1, 4], t: { can: 2, water: 4, soda: 3, bread: 2, choco: 1 } },
+    kitchen: { n: [0, 3], t: { can: 4, bread: 2, choco: 2, cloth: 1, knife: 1 } },
+    clothes: { n: [0, 3], t: { cloth: 4, cap: 2, jacket: 1.5, pants: 1.2, shoes: 1.2, pack_s: 1, gloves: 0.5, pack_l: 0.25 } },
+    desk:    { n: [0, 3], t: { parts: 2, bandage: 2, torch: 1, choco: 1, a9: 1, cloth: 1 } },
+    book:    { n: [0, 2], t: { choco: 1, cloth: 1, parts: 1 } },
+    shop:    { n: [0, 3], t: "building" },
+    crate:   { n: [1, 3], t: { wood: 3, metal: 3, parts: 1.5, cloth: 1, "*": 3 } },
+    gun:     { n: [2, 4], t: { pistol: 1.5, smg: 1, shotgun: 1, rifle: 1, bow: 0.8, a9: 4, a12: 3, a76: 3, arrow: 2, grenade: 1.5, helmet: 1, vest: 0.8 } },
+    trash:   { n: [0, 2], t: { metal: 2, cloth: 2, parts: 1, wood: 1 } },
+  },
   // 건물 종류별로 나오는 아이템 (숫자 = 나올 확률 비중)
   LOOT: {
-    house:    { can: 3, bread: 2, choco: 2, water: 3, soda: 2, bandage: 2, medkit: 0.4, knife: 1, bat: 0.8, a9: 1.2, a12: 0.5, pipe: 0.5 },
+    house:    { cloth: 1, wood: 1, cap: 0.4, jacket: 0.3, can: 3, bread: 2, choco: 2, water: 3, soda: 2, bandage: 2, medkit: 0.4, knife: 1, bat: 0.8, a9: 1.2, a12: 0.5, pipe: 0.5 },
     mart:     { can: 4, bread: 3, choco: 3, water: 4, soda: 3, bandage: 1, knife: 0.6, bat: 0.4, molotov: 0.4 },
     gun:      { pistol: 1.5, smg: 1, shotgun: 1, rifle: 1, bow: 0.8, a9: 4, a12: 3, a76: 3, arrow: 2, grenade: 1.5 },
-    hardware: { axe: 1.5, pipe: 1.5, bat: 1, knife: 1, spear: 1, molotov: 1, arrow: 0.6 },
-    store:    { bandage: 2, medkit: 0.6, choco: 2, water: 2, soda: 1.5, knife: 0.5 },
+    hardware: { metal: 3, wood: 3, parts: 2, gloves: 0.8, axe: 1.5, pipe: 1.5, bat: 1, knife: 1, spear: 1, molotov: 1, arrow: 0.6 },
+    store:    { parts: 1, torch: 0.6, pack_s: 0.4, bandage: 2, medkit: 0.6, choco: 2, water: 2, soda: 1.5, knife: 0.5 },
     food:     { can: 3, bread: 3, water: 3, soda: 2, knife: 1 },
     gas:      { water: 3, soda: 3, choco: 3, molotov: 2, pipe: 1 },
-    other:    { can: 1.5, water: 1.5, choco: 1.5, bandage: 1, bat: 0.5, pipe: 0.5, a9: 0.7, grenade: 0.2 },
+    other:    { cloth: 1, metal: 1, parts: 0.6, can: 1.5, water: 1.5, choco: 1.5, bandage: 1, bat: 0.5, pipe: 0.5, a9: 0.7, grenade: 0.2 },
   },
   // 배고픔·목마름 (100 = 배부름). 0이 되면 starveHurt초마다 체력 1씩 잃음
   STATUS: { hungerTime: 420, thirstTime: 300, starveHurt: 25 },
-  ZOMBIE_DROP: 0.07,          // 좀비가 쓰러지며 아이템(탄약·음식)을 떨어뜨릴 확률
+  ZOMBIE_DROP: 0.08,          // 좀비가 쓰러지며 아이템(탄약·재료·음식)을 떨어뜨릴 확률
 
   // ── 기본 무기 ─────────────────────────────────────────
   WEAPON: {
@@ -226,37 +300,19 @@ EFD.CONFIG = {
     zoneDist: 1300,           // 플레이어로부터 탈출 지점까지 거리
   },
 
-  // ── 경험치 / 레벨업 ───────────────────────────────────
-  XP_BASE: 5,                 // 레벨 2까지 필요한 경험치
-  XP_GROWTH: 1.28,            // 레벨마다 필요 경험치 증가 배율
-
-  // ── 레벨업 업그레이드 (한 판 동안만 유지) ──────────────
-  //  max: 최대 중첩 횟수
-  UPGRADES: [
-    { id: "dmg",       name: "강화 탄두",   icon: "💥", desc: "모든 무기 피해량 +25%",              max: 8 },
-    { id: "rate",      name: "방아쇠 개조", icon: "🔥", desc: "연사 속도 +18%",                    max: 6 },
-    { id: "mag",       name: "확장 탄창",   icon: "📦", desc: "총 탄창 +35%",                      max: 5 },
-    { id: "reload",    name: "빠른 손",     icon: "✋", desc: "재장전 시간 -20%",                  max: 4 },
-    { id: "multi",     name: "산탄 개조",   icon: "🔱", desc: "총: 한 번에 총알 +1발 (퍼짐 증가)",  max: 4 },
-    { id: "pierce",    name: "관통탄",      icon: "🗡️", desc: "총알이 좀비 1마리 더 관통",          max: 4 },
-    { id: "velocity",  name: "고속탄",      icon: "➶",  desc: "탄속 +20%, 사거리 +15%",            max: 3 },
-    { id: "speed",     name: "사막 장화",   icon: "👢", desc: "이동 속도 +10%",                    max: 4 },
-    { id: "hp",        name: "구급상자",    icon: "❤️", desc: "최대 체력 +1, 체력 전부 회복",       max: 3 },
-    { id: "dash",      name: "회피 훈련",   icon: "💨", desc: "대시 대기시간 -20%",                max: 3 },
-    { id: "magnet",    name: "자석",        icon: "🧲", desc: "경험치 흡수 범위 +50%",             max: 3 },
-    { id: "crit",      name: "급소 사격",   icon: "🎯", desc: "치명타 확률 +10% (피해 2배)",        max: 4 },
-    { id: "explosive", name: "소이탄",      icon: "☄️", desc: "명중 시 작은 폭발 (범위 증가)",      max: 3 },
-    { id: "knock",     name: "저지력",      icon: "🛡️", desc: "넉백 +60%",                         max: 3 },
-    { id: "regen",     name: "붕대",        icon: "🩹", desc: "40초마다 체력 1 회복 (중첩 시 더 빨리)", max: 3 },
-  ],
-
   // ── 영구 성장 (판이 끝나도 유지, 고철로 구매) ───────────
   META: [
     { id: "m_hp",     name: "단련된 몸",   desc: "시작 최대 체력 +1",     max: 2, cost: [120, 400] },
     { id: "m_dmg",    name: "사격 훈련",   desc: "피해량 +8%",            max: 5, cost: [40, 80, 140, 220, 320] },
     { id: "m_reload", name: "장전 숙련",   desc: "재장전 시간 -7%",       max: 4, cost: [40, 90, 160, 250] },
     { id: "m_speed",  name: "체력 단련",   desc: "이동 속도 +5%",         max: 4, cost: [50, 100, 170, 260] },
-    { id: "m_magnet", name: "수집가",      desc: "경험치 흡수 범위 +20%", max: 3, cost: [30, 70, 130] },
-    { id: "m_start",  name: "전장 경험",   desc: "레벨 2로 시작",         max: 1, cost: [200] },
+    { id: "m_magnet", name: "넓은 주머니", desc: "가방 +1칸",             max: 2, cost: [40, 120] },
+    { id: "m_start",  name: "생존 키트",   desc: "붕대·통조림·생수를 들고 시작", max: 1, cost: [150] },
   ],
 };
+
+// 청사진: 개조 부품마다 하나씩 (주우면 그 부품을 만들 수 있게 됨)
+for (const k in EFD.CONFIG.ITEMS) {
+  const d = EFD.CONFIG.ITEMS[k];
+  if (d.t === "mod") EFD.CONFIG.ITEMS["bp_" + k] = { name: "청사진: " + d.name, icon: "📜", t: "bp", mod: k, w: 0 };
+}

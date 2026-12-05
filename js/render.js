@@ -206,6 +206,13 @@ EFD.Render = (function () {
         swings.push({ x: e.x, y: e.y, a: e.a, arc: e.arc, reach: e.reach, fl: e.fl || 0, life: 0.18 });
         if (e.hit && e.pid === localPid) addShake(2);
         break;
+      case "build":
+        for (let i = 0; i < 8; i++) parts.push({ k: "smoke", x: e.x + (Math.random() - 0.5) * 40, y: e.y + (Math.random() - 0.5) * 40, life: 0.5, max: 0.5, s: 8 + Math.random() * 8 });
+        break;
+      case "block":
+        parts.push({ k: "ring", x: e.x, y: e.y, r: 34, life: 0.3, max: 0.3, c: "150,200,255" });
+        texts.push({ x: e.x, y: e.y - 18, v: "막음!", crit: false, life: 0.7 });
+        break;
       case "wallbreak":
         for (let i = 0; i < 24; i++) chunk(e.x + (Math.random() - 0.5) * e.r, e.y + (Math.random() - 0.5) * e.r, "#6a584a", 80 + Math.random() * 260, 3 + Math.random() * 6);
         for (let i = 0; i < 10; i++) parts.push({ k: "smoke", x: e.x + (Math.random() - 0.5) * e.r, y: e.y + (Math.random() - 0.5) * e.r, life: 1, max: 1, s: 16 + Math.random() * 18 });
@@ -303,7 +310,8 @@ EFD.Render = (function () {
         drawParticles(dt);
         // 지하는 어두움: 내 주변만 손전등처럼 밝음
         if (curFl === EFD.World.BASE) {
-          const g = ctx.createRadialGradient(me.x, me.y, 50, me.x, me.y, 340);
+          const lr = me.st && me.st.light ? 640 : 340; // 손전등이 있으면 더 멀리 보임
+          const g = ctx.createRadialGradient(me.x, me.y, 50, me.x, me.y, lr);
           g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.82)");
           ctx.fillStyle = g; ctx.fillRect(cam.x - vw, cam.y - vh, vw * 2, vh * 2);
         }
@@ -321,7 +329,8 @@ EFD.Render = (function () {
         ctx.restore();
       } else drawParticles(dt);
     }
-    if (curFl === 0) drawDoorHint(state, me);
+    drawDoorHint(state, me);
+    drawGhost(state, me);
     drawTexts(dt);
     ctx.restore();
 
@@ -666,15 +675,50 @@ EFD.Render = (function () {
     if (!me || !me.alive) return;
     // 가까이 아이템이 있으면 E는 줍기가 먼저라 문 안내는 숨김
     for (const g of state.items) if (!g.dead && (g.fl || 0) === (me.fl || 0) && (g.x - me.x) ** 2 + (g.y - me.y) ** 2 < (me.r + 38) ** 2) return;
-    const q = EFD.World.doorNear(state, me);
+    const touch = EFD.Input && EFD.Input.isTouch;
+    const bx = EFD.World.boxNear(state, me);
+    const q = bx || EFD.World.doorNear(state, me);
     if (!q) return;
     const c = EFD.World.center(state, q);
-    const label = (EFD.Input && EFD.Input.isTouch ? "🚪 " : "[E] ") + (q.open ? "문 닫기" : "문 열기");
+    const label = bx ? (touch ? "📦 " : "[E] ") + (C.OBJECTS[bx.k] ? C.OBJECTS[bx.k].name : "보관함") + " 열기" + (bx.inv.length ? "" : " (비었음)")
+      : (touch ? "🚪 " : "[E] ") + (q.open ? "문 닫기" : "문 열기");
     ctx.font = "900 13px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     const w = ctx.measureText(label).width + 14;
     ctx.fillStyle = "rgba(15,10,6,0.75)"; roundRect(c.x - w / 2, c.y - 44, w, 22, 6); ctx.fill();
     ctx.fillStyle = q.open ? "#f1e4cc" : "#ffe08a"; ctx.fillText(label, c.x, c.y - 33);
     ctx.textBaseline = "alphabetic";
+  }
+
+  // 설치물을 들고 있으면 놓일 자리를 미리 보여줌
+  function drawGhost(state, me) {
+    if (!me || !me.alive) return;
+    const it = me.inv[me.sel], d = it && C.ITEMS[it.k];
+    if (!d || d.t !== "build") return;
+    const sp = it.k === "spikes", dist = sp ? 40 : 48;
+    const x = me.x + Math.cos(me.a) * (me.r + dist), y = me.y + Math.sin(me.a) * (me.r + dist);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalAlpha = 0.45 + Math.sin(t * 6) * 0.1;
+    ctx.strokeStyle = "#7dffb0"; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+    if (sp) { ctx.beginPath(); ctx.arc(0, 0, C.TRAP.r, 0, 6.28); ctx.stroke(); }
+    else {
+      ctx.rotate(me.a + Math.PI / 2);
+      const w = it.k === "barricade" ? 72 : 60, h = it.k === "barricade" ? 14 : 30;
+      ctx.fillStyle = "rgba(125,255,176,0.15)"; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.strokeRect(-w / 2, -h / 2, w, h);
+    }
+    ctx.restore();
+  }
+  function drawTraps(state, fl, inView) {
+    for (const g of state.traps) {
+      if (g.dead || (g.fl || 0) !== fl || !inView(g.x, g.y, 30)) continue;
+      ctx.fillStyle = "rgba(60,45,30,0.55)";
+      ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, 6.28); ctx.fill();
+      ctx.fillStyle = "#b8bcc2";
+      for (let i = 0; i < 9; i++) {
+        const a = i * 2.4 + g.id, rr = (i % 3) * 6 + 4, x = g.x + Math.cos(a) * rr, y = g.y + Math.sin(a) * rr;
+        ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 3, y + 2); ctx.lineTo(x - 3, y + 2); ctx.fill();
+      }
+    }
   }
 
   // ── 한 층의 물건과 캐릭터 ──────────────────────────────
@@ -706,6 +750,7 @@ EFD.Render = (function () {
       ctx.closePath(); ctx.fill();
     }
 
+    drawTraps(state, fl, inView);
     // 바닥에 떨어진 아이템 (빛나는 원 + 아이콘)
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const g of state.items) {
@@ -841,7 +886,7 @@ EFD.Render = (function () {
     bed: "#9b4d40", wardrobe: "#6a4a30", desk: "#8a6a48", nightstand: "#7a5233", bathtub: "#e8eef0", toilet: "#eef2f2", basin: "#e8eef0",
     shelf: "#6e5c48", counter: "#6b4f38", crate: "#9a7040", barrel: "#b5402f", cart: "#9aa0a6", rack: "#777", washer: "#e6e8ea",
     pc: "#4a4a52", workbench: "#6e5a40", gunrack: "#3a2e24", oven: "#555", machine: "#2a2a2a", mirror: "#8fb8c8", gym: "#333",
-    trash: "#3d6b45", pump: "#b8342a", wall: "#3a2f28", rail: "#4a3a2e", ruin: "#6a584a",
+    trash: "#3d6b45", barricade: "#8a6a40", pbench: "#6e5a40", pump: "#b8342a", wall: "#3a2f28", rail: "#4a3a2e", ruin: "#6a584a",
   };
   const SOFA_COL = ["#6b4a7a", "#4a6b7a", "#7a5a3a", "#3e6b55"];
   const BOOKS = ["#c0392b", "#e2b13c", "#3d8fb5", "#7db55a", "#e8e0d0", "#8e5ab5"];
@@ -1037,6 +1082,14 @@ EFD.Render = (function () {
         seg(0, 2, 3, (a, b, c, d) => { box(a + 3, b + 2, c - 6, d - 4, "#15181c"); box(a + 5, b + 4, c - 10, d - 8, "#3a7ab5"); });
         seg(1, 2, 3, (a, b, c, d) => { box(a + 3, b + 2, c - 6, d - 4, "#15181c"); box(a + 5, b + 4, c - 10, d - 8, "#3a7ab5"); });
         break;
+      case "barricade": {
+        // 나무판 여러 장 + 못
+        const n = Math.max(3, Math.floor(L / 16));
+        for (let i = 0; i < n; i++) seg(i, n, 1, (a, b, c, d) => { box(a, b, c, d, i % 2 ? "#8a6a40" : "#9a7a4a"); box(a + 1, b + 1, Math.max(2, c - 2), 2, "#b8955e"); });
+        box(hor ? x : x + w / 2 - 2, hor ? y + h / 2 - 2 : y, hor ? w : 4, hor ? 4 : h, "#5a4028");
+        break;
+      }
+      case "pbench":
       case "workbench":
         box(x, y, w, h, col);
         box(x + w * 0.2, y + h * 0.3, Math.max(4, w * 0.25), Math.max(3, h * 0.15), "#9aa0a6");
@@ -1528,11 +1581,6 @@ EFD.Render = (function () {
       for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(p.x - p.ddx * i * 14, p.y - p.ddy * i * 14, p.r * (1 - i * 0.18), 0, 6.28); ctx.fill(); }
     }
 
-    // 자석 범위 (아주 옅게)
-    if (isMe) {
-      ctx.strokeStyle = "rgba(140,255,160,0.07)"; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.st.magnet, 0, 6.28); ctx.stroke();
-    }
 
     ctx.save();
     ctx.translate(p.x, p.y);
@@ -1580,15 +1628,17 @@ EFD.Render = (function () {
       ctx.fillStyle = "rgba(255,220,120,0.95)";
       ctx.beginPath(); ctx.moveTo(p.r * 1.3 + 12, -6); ctx.lineTo(p.r * 1.3 + 30, 0); ctx.lineTo(p.r * 1.3 + 12, 6); ctx.fill();
     }
-    // 몸
-    ctx.fillStyle = p.hurt > 0 ? "#ff8a7a" : isMe ? "#d9b27a" : "#9fc0e0";
+    // 몸 (몸 장비에 따라 색이 바뀜)
+    const eq = p.eq || {}, body = eq.body && eq.body.k, head = eq.head && eq.head.k;
+    ctx.fillStyle = p.hurt > 0 ? "#ff8a7a" : body === "vest" ? "#5d6b45" : body === "jacket" ? "#5a3a26" : isMe ? "#d9b27a" : "#9fc0e0";
     ctx.strokeStyle = "#2a1a0e"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(0, 0, p.r, 0, 6.28); ctx.fill(); ctx.stroke();
-    // 모자/두건
-    ctx.fillStyle = isMe ? "#8a5a2e" : "#3e5f80";
-    ctx.beginPath(); ctx.arc(-2, 0, p.r * 0.72, 0, 6.28); ctx.fill();
-    ctx.fillStyle = "#b3261e";
-    ctx.fillRect(-p.r * 0.75, -2, p.r * 0.5, 4);
+    if (eq.acc1 && C.ITEMS[eq.acc1.k].bag || eq.acc2 && C.ITEMS[eq.acc2.k].bag) { ctx.fillStyle = "#6b4a2e"; roundRect(-p.r - 4, -7, 8, 14, 3); ctx.fill(); }
+    // 머리 (모자·헬멧)
+    ctx.fillStyle = head === "helmet" ? "#4a5a38" : head === "cap" ? "#2f4f8a" : isMe ? "#8a5a2e" : "#3e5f80";
+    ctx.beginPath(); ctx.arc(-2, 0, p.r * (head === "helmet" ? 0.82 : 0.72), 0, 6.28); ctx.fill();
+    if (head === "cap") { ctx.fillRect(p.r * 0.3, -5, 7, 10); }
+    else if (head !== "helmet") { ctx.fillStyle = "#b3261e"; ctx.fillRect(-p.r * 0.75, -2, p.r * 0.5, 4); }
     ctx.restore();
 
     // 재장전 원

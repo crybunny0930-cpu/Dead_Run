@@ -1248,6 +1248,51 @@ EFD.World = (function () {
     q.open = false;
     return "close";
   }
+  /** 플레이어 p 손 닿는 곳의 보관함 (냉장고·서랍 등, 없으면 null) */
+  function boxNear(s, p, extra) {
+    const fl = p.fl || 0;
+    let best = null, bd = 1e9;
+    eachNearAll(s, p.x, p.y, p.r + 70, (q) => {
+      if (!q.inv || q.dead || (q.fl || 0) !== fl) return;
+      if (!circleHitsRect(s, p.x, p.y, p.r + 26 + (extra || 0), q)) return;
+      const c = center(s, q), d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d < bd) { bd = d; best = q; }
+    });
+    return best;
+  }
+  /** 게임 중에 사각형 사물(바리케이드·작업대 등)을 새로 놓음: 찾기 목록과 길찾기 지도를 그 자리만 고침 */
+  function addRect(s, q) {
+    const I = index(s), N = I.nav;
+    if (!s.rid) s.rid = s.rects.reduce((m, r) => Math.max(m, r.id || 0), 0);
+    q.id = ++s.rid;
+    q.wb = worldBox(s, q);
+    s.rects.push(q);
+    const B = q.wb;
+    const cx0 = clamp(Math.floor(B.x / IC), 0, I.cols - 1), cx1 = clamp(Math.floor((B.x + B.w) / IC), 0, I.cols - 1);
+    const cy0 = clamp(Math.floor(B.y / IC), 0, I.rows - 1), cy1 = clamp(Math.floor((B.y + B.h) / IC), 0, I.rows - 1);
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) I.cells[cx + cy * I.cols].r.push(q);
+    const f = q.fl || 0;
+    const ax = Math.max(0, Math.floor((B.x - 16) / NC)), bx = Math.min(N.cols - 1, Math.floor((B.x + B.w + 16) / NC));
+    const ay = Math.max(0, Math.floor((B.y - 16) / NC)), by = Math.min(N.rows - 1, Math.floor((B.y + B.h + 16) / NC));
+    for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) N.blk[f * N.n + x + y * N.cols] = navBlocked(s, f, (x + 0.5) * NC, (y + 0.5) * NC) ? 1 : 0;
+    s.rv = (s.rv || 0) + 1;
+    return q;
+  }
+  /** 사각형 q가 다른 사물·벽과 겹치는지 (설치 가능한지 확인용) */
+  function rectFree(s, q) {
+    const B = worldBox(s, q), cx = B.x + B.w / 2, cy = B.y + B.h / 2, R = Math.hypot(B.w, B.h) / 2 + 4;
+    const fl = q.fl || 0;
+    if (!fl && outside(s, cx, cy, 10)) return false;
+    const F = frameOf(s, q);
+    // 사각형 안의 여러 점을 찍어 보며 겹침 확인
+    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 2; j++) {
+      const w = toW(F, q.x + (q.w * i) / 4, q.y + (q.h * j) / 2);
+      if (hitAt(s, w.x, w.y, 3, fl)) return false;
+    }
+    if (fl > 0 && !buildingOn(s, cx, cy, fl)) return false;
+    return R > 0;
+  }
+
   /** 닫힘/열림과 상관없이 근처 사각형 모두 (문 찾기용) */
   function eachNearAll(s, x, y, rad, fn) {
     const I = index(s);
@@ -1344,7 +1389,7 @@ EFD.World = (function () {
     if (!f && outside(s, cx, cy, m)) return true;
     return eachNear(s, cx, cy, 20, f,
       (o) => (cx - o.x) ** 2 + (cy - o.y) ** 2 < (o.r + m) ** 2,
-      (q) => q.k !== "door" && inside(s, q, cx, cy, navM(q)));
+      (q) => q.k !== "door" && q.k !== "barricade" && inside(s, q, cx, cy, navM(q)));
   }
   function buildNav(s, I) {
     const cols = Math.ceil(C.WORLD_W / NC), rows = Math.ceil(C.WORLD_H / NC), n = cols * rows;
@@ -1364,7 +1409,7 @@ EFD.World = (function () {
     }
     const m = 6;
     for (const q of s.rects) {
-      if (q.dead || q.k === "door") continue; // 문은 닫혀 있어도 길로 침 (좀비는 문을 부수고 들어옴)
+      if (q.dead || q.k === "door" || q.k === "barricade") continue; // 문·바리케이드는 길로 침 (좀비가 부수고 들어옴)
       const f = q.fl || 0, m = navM(q);
       const B = q.wb || q;
       for (let y = Math.max(0, Math.floor((B.y - m) / NC)); y <= Math.min(rows - 1, Math.floor((B.y + B.h + m) / NC)); y++)
@@ -1505,7 +1550,7 @@ EFD.World = (function () {
     return { x: tx, y: ty, direct: false };
   }
 
-  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, buildingOn, stairs, destroyRect, breakWalls, clearArea, updateFlow, steer, index,
+  return { BASE, hasFloor, floorName, floorHeight, geo, generate, pushOut, blocked, hitAt, rectsNear, buildingAt, buildingOn, stairs, destroyRect, breakWalls, boxNear, addRect, rectFree, clearArea, updateFlow, steer, index,
     toL, toW, frameOf, inside, center, doorNear, useDoor, outside, inPoly };
 })();
 

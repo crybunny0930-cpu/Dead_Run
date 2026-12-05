@@ -18,6 +18,7 @@ EFD.Input = (function () {
   const mouse = { x: 0, y: 0, down: false, active: false };
   let dashLatch = false, reloadLatch = false, useLatch = false;
   let acts = [];
+  let clickLatch = false; // 아주 짧은 클릭도 한 번은 쏘도록
   let isTouch = false;
   let lastAim = 0;
 
@@ -35,7 +36,9 @@ EFD.Input = (function () {
       keys.add(k);
       if (k === "Space" || k === "ShiftLeft" || k === "ShiftRight") dashLatch = true;
       if (k === "KeyR") reloadLatch = true;
-      if (k === "KeyE") useLatch = true;
+      if (k === "KeyE") pressUse();
+      if (k === "KeyQ") acts.push({ op: "quick" });
+      if (EFD.Input.onKey) EFD.Input.onKey(k);
       if (k === "Tab") { e.preventDefault(); if (EFD.Input.onTab) EFD.Input.onTab(); }
       if (k === "Space" || k.startsWith("Arrow")) e.preventDefault();
     });
@@ -55,7 +58,7 @@ EFD.Input = (function () {
       if (e.pointerType === "touch") return touchDown(e);
       setTouch(false);
       mouse.active = true;
-      if (e.button === 0) mouse.down = true;
+      if (e.button === 0) { mouse.down = true; clickLatch = true; }
       if (e.button === 2) dashLatch = true;
     });
     window.addEventListener("pointermove", (e) => {
@@ -112,7 +115,8 @@ EFD.Input = (function () {
 
   function pressDash() { dashLatch = true; }
   function pressReload() { reloadLatch = true; }
-  function pressUse() { useLatch = true; }
+  // E: 화면 쪽(main)이 먼저 보관함 열기를 처리하면 true를 돌려줌 → 그땐 줍기·문 명령을 보내지 않음
+  function pressUse() { if (!(EFD.Input.onUse && EFD.Input.onUse())) useLatch = true; }
   function pressAct(a) { if (acts.length < 8) acts.push(a); }
   function releaseAll() {
     keys.clear(); mouse.down = false;
@@ -155,7 +159,7 @@ EFD.Input = (function () {
 
     if (!isTouch && mouse.active) {
       a = Math.atan2(mouse.y - view.py, mouse.x - view.px);
-      fire = mouse.down;
+      fire = mouse.down || clickLatch;
     }
 
     if (isTouch) {
@@ -175,7 +179,7 @@ EFD.Input = (function () {
       if (pad.fire) fire = true;
       if (pad.dash && !padPrev.dash) dashLatch = true;
       if (pad.reload && !padPrev.reload) reloadLatch = true;
-      if (pad.use && !padPrev.use) useLatch = true;
+      if (pad.use && !padPrev.use) pressUse();
       if (pad.cycle && !padPrev.cycle) acts.push({ op: "cycle" });
       if (pad.pause && !padPrev.pause && EFD.Input.onPadPause) EFD.Input.onPadPause();
       if (pad.map && !padPrev.map && EFD.Input.onPadMap) EFD.Input.onPadMap();
@@ -185,7 +189,7 @@ EFD.Input = (function () {
     lastAim = a;
     const cmd = { mx, my, a, fire, dash: dashLatch, reload: reloadLatch, use: useLatch };
     if (acts.length) { cmd.act = acts; acts = []; }
-    dashLatch = false; reloadLatch = false; useLatch = false;
+    dashLatch = false; reloadLatch = false; useLatch = false; clickLatch = false;
     return cmd;
   }
 
@@ -196,5 +200,7 @@ EFD.Input = (function () {
     onPadPause: null,
     onPadMap: null,
     onTab: null,
+    onUse: null,
+    onKey: null,
   };
 })();

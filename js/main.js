@@ -35,7 +35,7 @@
   let mapOpen = false;    // M키 지도 (열려 있어도 게임은 계속 진행 — 하드코어)
 
   // ── 화면 전환 ─────────────────────────────────────────
-  const screens = ["title", "shop", "howto", "result", "pause", "levelup"];
+  const screens = ["title", "shop", "howto", "result", "pause"];
   function show(id) {
     for (const s of screens) $(s).hidden = s !== id;
   }
@@ -83,8 +83,7 @@
     if (!state) { drawIdle(dt); return; }
 
     const me = state.players[PID];
-    const choosing = mode === "play" && Sim.hasPendingChoice(state, PID);
-    const frozen = paused || choosing;
+    const frozen = paused;
 
     if (!frozen && (mode === "play" || mode === "over")) {
       acc += dt;
@@ -93,8 +92,6 @@
       if (n >= 6) acc = 0;
     } else acc = 0;
 
-    if (choosing && $("levelup").hidden && !paused) openLevelUp();
-    document.body.classList.toggle("choosing", choosing);
 
     if (mode === "play" && Sim.isOver(state)) {
       endTimer += dt;
@@ -174,7 +171,13 @@
       case "pdie": if (e.pid === PID) banner("사망", "red", 3000); break;
       case "wbreak": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name}이(가) 부서졌다!`, "red"); break;
       case "invfull": if (e.pid === PID) toast("가방이 가득 찼다", "red"); break;
-      case "loot": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name} 획득`); break;
+      case "loot": if (e.pid === PID) toast(e.k ? `${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name} 획득` : "📦 모두 가져갔다"); if (invOpen) later(); break;
+      case "learn": if (e.pid === PID) banner(`📜 청사진: ${C.ITEMS[e.k].name}<small>${e.again ? "이미 알고 있는 청사진" : "작업대에서 만들 수 있다 (C: 제작)"}</small>`, "green", 2600); if (invOpen) later(); break;
+      case "craft": if (e.pid === PID) toast(`🔨 ${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name}${e.n > 1 ? " ×" + e.n : ""} 제작`); break;
+      case "nocraft": if (e.pid === PID) toast("재료가 부족하거나 작업대가 멀다", "red"); break;
+      case "noplace": if (e.pid === PID) toast("여기엔 설치할 수 없다", "red"); break;
+      case "block": if (e.pid === PID) toast(`🛡️ ${C.ITEMS[e.k].name}이(가) 막아냈다`); break;
+      case "mod": if (e.pid === PID && e.k) toast(`🔧 ${C.ITEMS[e.k].name}`); if (invOpen) later(); break;
       case "consume": if (e.pid === PID) toast(`${C.ITEMS[e.k].icon} ${C.ITEMS[e.k].name} 사용`); break;
       case "full": if (e.pid === PID) toast("체력이 가득 찼다"); break;
       case "dry": if (e.pid === PID) toast("탄약이 없다!", "red"); break;
@@ -204,11 +207,9 @@
     let hp = "";
     for (let i = 0; i < me.maxHp; i++) hp += `<span class="${i < me.hp ? "" : "e"}">❤️</span>`;
     setHtml("hp", hp);
-    setText("lvl", String(me.level));
     const here = me.alive ? EFD.World.buildingAt(state, me.x, me.y) : null;
     const multi = here && ((here.floors || 1) > 1 || here.basement !== undefined);
     setText("loc", here ? "📍 " + here.name + (multi ? ` · ${EFD.World.floorName(here, me.fl || 0)}` : "") : "");
-    $("xpfill").style.width = Math.min(100, (me.xp / me.xpNext) * 100) + "%";
     setText("kills", String(me.kills));
     setText("scrap", String(state.scrap));
 
@@ -242,14 +243,16 @@
     $("dashfill").style.width = (1 - me.dashCd / me.st.dashCd) * 100 + "%";
     $("btnDash").classList.toggle("on", me.dashCd <= 0);
     // 줍기 / 문 안내
-    const item = me.alive ? nearItem(me) : null, door = me.alive && !item ? EFD.World.doorNear(state, me) : null;
+    const item = me.alive ? nearItem(me) : null, box = me.alive && !item ? EFD.World.boxNear(state, me) : null;
+    const door = me.alive && !item && !box ? EFD.World.doorNear(state, me) : null;
     const ph = $("pickHint");
     if (!ph.dataset.toast) {
       const key = I.isTouch ? "" : "[E] ";
       setText("pickHint", item ? `${key}${C.ITEMS[item.it.k].icon} ${itemLabel(item.it)} 줍기` : "");
     }
-    $("btnUse").classList.toggle("show", !!(item || door));
-    setText("btnUse", item ? "✋ 줍기" : "🚪 문");
+    $("btnUse").classList.toggle("show", !!(item || box || door || boxId));
+    setText("btnUse", item ? "✋ 줍기" : boxId ? "✖ 닫기" : box ? "📦 열기" : "🚪 문");
+    if (boxId && !curBox()) { setInv(false); }
     if (invOpen && performance.now() - invDrawn > 250) drawInv();
   }
 
@@ -266,8 +269,11 @@
   }
   function itemLabel(it) { const d = IT[it.k]; return d.name + (it.n > 1 ? ` ×${it.n}` : ""); }
   function ammoOf(me, k) { let n = 0; for (const o of me.inv) if (o && o.k === k) n += o.n; return n; }
-  function magOf(me, d) { return Math.max(1, Math.round(d.mag * (1 + 0.35 * me.st.magUp))); }
+  function countOf(me, k) { let n = 0; for (let i = 0; i < 2 + me.cap; i++) { const o = me.inv[i]; if (o && o.k === k) n += o.n || 1; } return n; }
   const CLS = { far: "원거리", mid: "중거리", near: "근거리" };
+  const TYPE = { gun: "원거리 무기", melee: "근접 무기", throw: "투척 무기 (일회용)", ammo: "탄약", food: "음식", med: "의약품", mat: "재료", wear: "장비", build: "설치물", mod: "무기 개조 부품", bp: "청사진" };
+  const SLOT_NAME = { head: "머리", body: "몸", arms: "팔", legs: "다리", acc1: "보조 1", acc2: "보조 2", acc: "보조" };
+  const SLOT_ICON = { head: "🙂", body: "👕", arms: "💪", legs: "🦵", acc1: "➕", acc2: "➕" };
   const durBar = (it) => { const d = IT[it.k]; if (!d.dur) return ""; const k = it.dur / d.dur; return `<div class="du"><i style="width:${k * 100}%;background:${k < 0.25 ? "#ff6a4a" : k < 0.5 ? "#f0c04a" : "#8fd16a"}"></i></div>`; };
   function slotHtml(me, i) {
     const it = me.inv[i], on = me.sel === i;
@@ -276,11 +282,11 @@
     const d = IT[it.k];
     let sub = "";
     if (d.t === "gun") {
-      const mag = magOf(me, d), res = ammoOf(me, d.ammo);
+      const mag = Sim.gunStats(me, it).mag, res = ammoOf(me, d.ammo);
       if (on && me.reloadT > 0) sub = `<div class="am rel">장전 중…</div>`;
       else sub = `<div class="am ${it.mag <= Math.ceil(mag * 0.25) ? "low" : ""}">${it.mag}<small>/${mag} 🎒${res}</small></div>`;
-    } else if (d.max) sub = `<div class="am">×${it.n}</div>`;
-    else sub = `<div class="am"><small>${CLS[d.cls] || ""}</small></div>`;
+    } else if (d.max) sub = `<div class="am">×${it.n}${d.t === "build" ? "<small> 클릭: 설치</small>" : ""}</div>`;
+    else sub = `<div class="am"><small>${CLS[d.cls] || ""}${it.mods && it.mods.length ? " " + it.mods.map((k) => IT[k].icon).join("") : ""}</small></div>`;
     return `<span class="k">${i + 1}</span><span class="ic">${d.icon}</span><div style="min-width:0"><div class="nm">${d.name}</div>${sub}</div>${durBar(it)}`;
   }
   for (let i = 0; i < 2; i++) {
@@ -296,118 +302,193 @@
     else I.pressAct({ op: "sel", i });
   }
 
-  let invOpen = false, invPick = -1, invDrawn = 0;
-  function setInv(v) {
-    if (v && (mode !== "play" || paused || !$("levelup").hidden)) return;
+  // ── 가방 창 (장비 · 가방 · 제작 · 보관함) ───────────────
+  let invOpen = false, invTab = "bag", invDrawn = 0;
+  let pick = null;          // 고른 칸: { inv: 번호 } 또는 { eq: "head" }
+  let boxId = 0;            // 열어 둔 보관함 (0 = 없음)
+  function curBox() {
+    if (!boxId || !state) return null;
+    const me = state.players[PID], q = EFD.World.boxNear(state, me, 30);
+    return q && q.id === boxId ? q : null;
+  }
+  function setInv(v, tab) {
+    if (v && (mode !== "play" || paused)) return;
     if (!v && !invOpen) return;
-    invOpen = v; invPick = -1;
+    invOpen = v; pick = null;
+    if (tab) invTab = tab;
+    if (!v) boxId = 0;
     $("inv").hidden = !v;
     if (v) { I.releaseAll(); drawInv(); }
     A.ui();
   }
-  function toggleInv() { setInv(!invOpen); }
-  I.onTab = toggleInv;
-  function cellHtml(me, i) {
-    const it = me.inv[i];
-    const cls = "ic2" + (i < 2 ? " hb" : "") + (invPick === i ? " pick" : "") + (i === me.sel ? " on" : "");
-    if (!it) return `<button class="${cls}" data-i="${i}">${i < 2 ? `<span class="t">${i + 1}</span>` : ""}</button>`;
+  function toggleInv(tab) {
+    if (invOpen && (!tab || tab === invTab)) setInv(false);
+    else if (invOpen) { invTab = tab; pick = null; drawInv(); A.ui(); }
+    else setInv(true, tab || "bag");
+  }
+  I.onTab = () => toggleInv("bag");
+  // E키: 바닥 아이템이 없고 보관함이 가까우면 보관함을 엶 (true = 처리했음)
+  I.onUse = () => {
+    if (!state || mode !== "play" || paused) return false;
+    const me = state.players[PID];
+    if (!me.alive) return false;
+    if (boxId) { setInv(false); return true; }
+    if (nearItem(me)) return false;
+    const q = EFD.World.boxNear(state, me);
+    if (!q) return false;
+    boxId = q.id;
+    if (!invOpen) setInv(true, "bag"); else { invTab = "bag"; drawInv(); }
+    A.onEvent({ t: "boxopen", pid: PID }, PID);
+    return true;
+  };
+  I.onKey = (k) => {
+    if (mode !== "play" || paused) return;
+    if (k === "KeyC") toggleInv("craft");
+    if (k === "KeyF" && boxId) { I.pressAct({ op: "takeall", id: boxId }); later(); }
+  };
+  const later = () => setTimeout(drawInv, 40); // 다음 틱에 반영된 뒤 다시 그림
+
+  function cell(it, attrs, cls, label) {
+    if (!it) return `<button class="ic2 ${cls}" ${attrs}>${label || ""}</button>`;
     const d = IT[it.k];
     const n = d.t === "gun" ? `${it.mag}` : it.n > 1 ? `×${it.n}` : "";
-    return `<button class="${cls}" data-i="${i}" title="${d.name}">${i < 2 ? `<span class="t">${i + 1}</span>` : ""}${d.icon}<span class="n">${n}</span>${durBar(it)}</button>`;
+    const mods = it.mods && it.mods.length ? `<span class="md">${it.mods.map((k) => IT[k].icon).join("")}</span>` : "";
+    return `<button class="ic2 ${cls}" ${attrs} title="${d.name}">${label || ""}${d.icon}<span class="n">${n}</span>${mods}${durBar(it)}</button>`;
   }
-  function itemInfo(me, it) {
-    const d = IT[it.k];
-    const tName = { gun: "원거리 무기", melee: "근접 무기", throw: "투척 무기 (일회용)", ammo: "탄약", food: "음식", med: "의약품" }[d.t];
-    let s = `<b>${d.icon} ${d.name}</b> <span style="color:var(--dim)">· ${tName}${d.cls && d.t !== "throw" ? " · " + CLS[d.cls] : ""}</span><br>`;
-    const m = me.st;
-    if (d.t === "gun") s += `피해 ${(d.dmg * m.dmgMul).toFixed(1)}${d.pellets > 1 ? ` ×${d.pellets + m.multi}발` : ""} · 초당 ${(d.rate * m.rateMul).toFixed(1)}발 · 탄창 ${magOf(me, d)} · 사거리 ${Math.round(d.range * m.rangeMul)} · 탄약: ${IT[d.ammo].name} (${ammoOf(me, d.ammo)})`;
-    else if (d.t === "melee") s += `피해 ${(d.dmg * m.dmgMul).toFixed(1)} · 길이 ${d.reach} · 초당 ${(d.rate * m.rateMul).toFixed(1)}회`;
+  function itemInfo(me, it, from) {
+    const d = IT[it.k], st = me.st;
+    let s = `<b>${d.icon} ${d.name}</b> <span style="color:var(--dim)">· ${TYPE[d.t] || ""}${d.cls && d.t !== "throw" ? " · " + CLS[d.cls] : ""}${d.slot ? " · " + SLOT_NAME[d.slot] : ""}</span><br>`;
+    if (d.t === "gun") { const g = Sim.gunStats(me, it); s += `피해 ${g.dmg.toFixed(1)}${d.pellets > 1 ? ` ×${d.pellets}발` : ""} · 초당 ${g.rate.toFixed(1)}발 · 탄창 ${g.mag} · 사거리 ${Math.round(g.range)} · 탄약 ${IT[d.ammo].name} (${ammoOf(me, d.ammo)})`; }
+    else if (d.t === "melee") s += `피해 ${(d.dmg * st.dmgMul * st.meleeMul).toFixed(1)} · 길이 ${d.reach} · 초당 ${d.rate}회`;
     else if (d.t === "throw") s += `피해 ${d.dmg} · 폭발 반경 ${d.blast}${it.k === "molotov" ? " · 땅에 불길" : ""}`;
     else if (d.t === "ammo") s += `총에 넣는 탄약 (최대 ${d.max}개씩 겹침)`;
     else if (d.t === "food") s += [d.food ? `배고픔 ${d.food > 0 ? "+" : ""}${d.food}` : "", d.water ? `목마름 ${d.water > 0 ? "+" : ""}${d.water}` : ""].filter(Boolean).join(" · ");
     else if (d.t === "med") s += `체력 +${d.hp}`;
+    else if (d.t === "mat") s += `제작 재료 (🔨 제작 탭)`;
+    else if (d.t === "wear") s += [d.def ? `막을 확률 +${Math.round(d.def * 100)}%` : "", d.bag ? `가방 +${d.bag}칸` : "", d.speed ? `이동 속도 +${Math.round((d.speed - 1) * 100)}%` : "", d.reload ? `재장전 -${Math.round((1 - d.reload) * 100)}%` : "", d.melee ? `근접 피해 +${Math.round((d.melee - 1) * 100)}%` : "", d.light ? "지하에서 더 멀리 보임" : ""].filter(Boolean).join(" · ");
+    else if (d.t === "build") s += it.k === "spikes" ? "하단 바에 들고 클릭: 앞 바닥에 설치. 밟은 좀비에게 피해·감속" : it.k === "pbench" ? "하단 바에 들고 클릭: 앞에 설치. 근처에서 고급 제작 가능" : "하단 바에 들고 클릭: 앞에 가로로 설치. 좀비가 부수기 전까지 막아 줌";
+    else if (d.t === "mod") s += `${d.desc} · ${d.for === "gun" ? "총·활" : d.for === "melee" ? "근접 무기" : "모든 무기"}에 장착`;
     if (d.dur) s += `<br>내구도 ${it.dur} / ${d.dur}`;
+    // 무기 업그레이드 (개조 부품 장착)
+    if ((d.t === "gun" || d.t === "melee") && from !== undefined) {
+      const mods = it.mods || [];
+      s += `<div class="modbox"><b>🔧 무기 업그레이드 (${mods.length}/${C.MOD_SLOTS})</b>`;
+      mods.forEach((k, j) => { s += `<div>${IT[k].icon} ${IT[k].name} <small>${IT[k].desc}</small> <button class="btn small" data-op="unmod" data-j="${j}">분리</button></div>`; });
+      if (mods.length < C.MOD_SLOTS) {
+        const can = [];
+        for (let i = 0; i < 2 + me.cap; i++) { const o = me.inv[i]; if (o && IT[o.k].t === "mod" && (IT[o.k].for === "any" || IT[o.k].for === d.t) && !mods.includes(o.k)) can.push(i); }
+        s += can.length ? can.map((i) => `<button class="btn small main" data-op="mod" data-m="${i}">장착: ${IT[me.inv[i].k].icon} ${IT[me.inv[i].k].name}</button>`).join("")
+          : `<div style="color:var(--dim);font-size:12px">장착할 개조 부품이 없습니다. 맵에서 📜 청사진을 찾아 작업대에서 만드세요.</div>`;
+      }
+      s += `</div>`;
+    }
     return s;
   }
+  function drawEquip(me) {
+    const sl = (k) => cell(me.eq[k], `data-eq="${k}"`, "eq" + (pick && pick.eq === k ? " pick" : ""), `<span class="t">${SLOT_NAME[k]}</span>${me.eq[k] ? "" : `<span class="ph">${SLOT_ICON[k]}</span>`}`);
+    setIH("invEq", `<div class="body"><i></i>${sl("head")}<i></i>${sl("arms")}${sl("body")}${sl("acc1")}<i></i>${sl("legs")}${sl("acc2")}</div>`);
+    const row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
+    setIH("invStat",
+      row("❤️ 체력", `${me.hp} / ${me.maxHp}`) + row("🍖 배고픔", Math.ceil(me.hunger) + " / 100") + row("💧 목마름", Math.ceil(me.thirst) + " / 100") +
+      row("🛡️ 막을 확률", Math.round(me.st.def * 100) + "%") + row("🏃 이동 속도", Math.round(me.st.moveSpeed)) + row("🎒 가방", `${me.cap}칸`) +
+      row("💀 처치", me.kills) + row("📜 청사진", Object.keys(me.known).length + " / " + C.RECIPES.filter((r) => r.bp).length));
+  }
+  function drawBag(me) {
+    const box = curBox();
+    let h = `<div class="lbl">손 (하단 바 1·2)</div><div class="grid">`;
+    for (let i = 0; i < 2; i++) h += cell(me.inv[i], `data-i="${i}"`, "hb" + (pick && pick.inv === i ? " pick" : "") + (i === me.sel ? " on" : ""), `<span class="t">${i + 1}</span>`);
+    h += `</div><div class="lbl">가방 (${me.cap}칸)</div><div class="grid">`;
+    for (let i = 2; i < 2 + me.cap; i++) h += cell(me.inv[i], `data-i="${i}"`, pick && pick.inv === i ? "pick" : "");
+    h += `</div><div id="invInfo">`;
+    const it = pick ? (pick.eq ? me.eq[pick.eq] : me.inv[pick.inv]) : null;
+    if (it) {
+      const d = IT[it.k];
+      h += itemInfo(me, it, pick.inv) + "<div>";
+      if (pick.eq) h += `<button class="btn small" data-op="unequip">벗기</button>`;
+      else {
+        if (d.t === "food" || d.t === "med") h += `<button class="btn small main" data-op="use">사용</button>`;
+        if (d.t === "wear") h += `<button class="btn small main" data-op="equip">입기 (${SLOT_NAME[d.slot]})</button>`;
+        if (pick.inv >= 2) h += `<button class="btn small" data-op="h0">1번 칸으로</button><button class="btn small" data-op="h1">2번 칸으로</button>`;
+        if (box) h += `<button class="btn small" data-op="put">보관함에 넣기</button>`;
+        h += `<button class="btn small" data-op="drop">버리기</button>`;
+      }
+      h += "</div>";
+    } else h += `<span style="color:var(--dim)">칸을 누르면 정보가 나옵니다. 고른 상태로 다른 칸을 누르면 자리를 바꿉니다.</span>`;
+    h += `</div>`;
+    setIH("invMain", h);
+  }
+  function drawCraft(me) {
+    const bench = Sim.nearBench(state, me);
+    let h = `<div class="lbl">작업대 근처: ${bench ? "✅ 예 — 모든 제작 가능" : "❌ 아니오 — 🛠️ 표시 제작은 작업대 옆에서만"}</div><div class="recipes">`;
+    C.RECIPES.forEach((r, i) => {
+      const d = IT[r.out], lock = r.bp && !me.known[r.out];
+      const need = Object.keys(r.need).map((k) => { const have = countOf(me, k); return `<span class="${have >= r.need[k] ? "ok" : "no"}">${IT[k].icon}${have}/${r.need[k]}</span>`; }).join(" ");
+      const can = Sim.canCraft(state, me, r);
+      h += `<div class="rc${lock ? " lock" : ""}"><span class="ri">${lock ? "🔒" : d.icon}</span><div class="rn"><b>${d.name}${r.n > 1 ? ` ×${r.n}` : ""}</b>` +
+        `<small>${lock ? "📜 청사진을 찾아야 만들 수 있음" : d.desc || TYPE[d.t] || ""}</small><div class="need">${need}${r.bench ? ' <span class="tag">🛠️ 작업대</span>' : ""}</div></div>` +
+        `<button class="btn small ${can ? "main" : ""}" data-craft="${i}" ${can ? "" : "disabled"}>제작</button></div>`;
+    });
+    setIH("invMain", h + "</div>");
+  }
+  function drawBox(me) {
+    const q = curBox();
+    $("invBox").hidden = !q;
+    if (!q) return;
+    const o = C.OBJECTS[q.k] || {};
+    let h = `<h3>📦 ${o.name || "보관함"}</h3><div class="grid g4">`;
+    for (let i = 0; i < 12; i++) h += cell(q.inv[i], q.inv[i] ? `data-b="${i}"` : "", "bx");
+    h += `</div>${q.inv.length ? "" : `<div style="color:var(--dim);margin:6px 0">비어 있다</div>`}<button class="btn small main" data-op="takeall" ${q.inv.length ? "" : "disabled"}>모두 가져가기 <kbd>F</kbd></button>` +
+      `<div id="invTip">아이템을 누르면 바로 가방에 넣습니다. 가방 칸을 고르고 '보관함에 넣기'로 넣을 수도 있어요.</div>`;
+    setIH("invBox", h);
+  }
+  const ihCache = {};
+  /** 내용이 바뀌었을 때만 다시 그림 (누르는 중에 버튼이 바뀌어 클릭이 사라지지 않게) */
+  function setIH(id, html) { if (ihCache[id] !== html) { ihCache[id] = html; $(id).innerHTML = html; } }
   function drawInv() {
     invDrawn = performance.now();
     const me = state && state.players[PID];
-    if (!me) return;
-    let h = "";
-    for (let i = 0; i < 2; i++) h += cellHtml(me, i);
-    $("invHand").innerHTML = h;
-    h = "";
-    for (let i = 2; i < me.inv.length; i++) h += cellHtml(me, i);
-    $("invBag").innerHTML = h;
-    const m = me.st, row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    $("invStat").innerHTML =
-      row("❤️ 체력", `${me.hp} / ${me.maxHp}`) + row("🍖 배고픔", Math.ceil(me.hunger) + " / 100") + row("💧 목마름", Math.ceil(me.thirst) + " / 100") +
-      row("⭐ 레벨", `${me.level} (${me.xp}/${me.xpNext})`) + row("💀 처치", me.kills) + row("🏃 이동 속도", Math.round(m.moveSpeed)) +
-      row("⚔️ 피해 배율", "×" + m.dmgMul.toFixed(2)) + row("🔥 공격 속도", "×" + m.rateMul.toFixed(2)) + row("🔄 재장전", "×" + m.reloadMul.toFixed(2)) +
-      row("🎯 치명타", Math.round(m.crit * 100) + "%") + (m.pierce ? row("➶ 관통", "+" + m.pierce) : "") + (m.regen ? row("➕ 재생", "있음") : "");
-    const sel = invPick >= 0 ? me.inv[invPick] : null;
-    if (sel) {
-      const d = IT[sel.k];
-      $("invInfo").innerHTML = itemInfo(me, sel) + "<br>" +
-        (d.t === "food" || d.t === "med" ? `<button class="btn small main" data-op="use">사용</button>` : "") +
-        (invPick >= 2 ? `<button class="btn small" data-op="h0">1번 칸으로</button><button class="btn small" data-op="h1">2번 칸으로</button>` : "") +
-        `<button class="btn small" data-op="drop">버리기</button>`;
-    } else $("invInfo").innerHTML = `<span style="color:var(--dim)">칸을 눌러 아이템을 확인하세요.</span>`;
+    if (!me || !invOpen) return;
+    if (boxId && !curBox()) boxId = 0; // 멀어지면 보관함은 닫힘
+    document.querySelectorAll("#inv .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === invTab));
+    drawEquip(me);
+    if (invTab === "craft") drawCraft(me); else drawBag(me);
+    drawBox(me);
   }
   $("inv").addEventListener("pointerdown", (e) => e.stopPropagation());
   $("inv").addEventListener("click", (e) => {
     if (!state) return;
     const me = state.players[PID];
-    const cell = e.target.closest(".ic2"), op = e.target.closest("[data-op]");
-    if (cell) {
-      const i = +cell.dataset.i;
-      if (invPick < 0) { if (me.inv[i]) invPick = i; }
-      else if (invPick === i) invPick = -1;
-      else { I.pressAct({ op: "swap", a: invPick, b: i }); invPick = -1; }
-      A.ui();
-    } else if (op && invPick >= 0) {
+    const t = e.target;
+    const tab = t.closest("[data-tab]"), c = t.closest(".ic2"), op = t.closest("[data-op]"), cr = t.closest("[data-craft]");
+    if (tab) { invTab = tab.dataset.tab; pick = null; }
+    else if (cr) I.pressAct({ op: "craft", r: +cr.dataset.craft });
+    else if (c && c.dataset.b !== undefined) I.pressAct({ op: "take", id: boxId, i: +c.dataset.b });
+    else if (c && c.dataset.eq) pick = me.eq[c.dataset.eq] && !(pick && pick.eq === c.dataset.eq) ? { eq: c.dataset.eq } : null;
+    else if (c && c.dataset.i !== undefined) {
+      const i = +c.dataset.i;
+      if (!pick || pick.eq) pick = me.inv[i] ? { inv: i } : null;
+      else if (pick.inv === i) pick = null;
+      else { I.pressAct({ op: "swap", a: pick.inv, b: i }); pick = null; }
+    } else if (op) {
       const o = op.dataset.op;
-      if (o === "use") I.pressAct({ op: "use", i: invPick });
-      else if (o === "drop") { I.pressAct({ op: "drop", i: invPick }); invPick = -1; }
-      else { I.pressAct({ op: "swap", a: invPick, b: o === "h0" ? 0 : 1 }); invPick = -1; }
-      A.ui();
-    }
-    setTimeout(drawInv, 40); // 다음 틱에 반영된 뒤 다시 그림
+      if (o === "takeall") I.pressAct({ op: "takeall", id: boxId });
+      else if (pick && pick.eq && o === "unequip") { I.pressAct({ op: "unequip", slot: pick.eq }); pick = null; }
+      else if (pick && pick.inv !== undefined) {
+        const i = pick.inv;
+        if (o === "use") I.pressAct({ op: "use", i });
+        else if (o === "equip") { I.pressAct({ op: "equip", i }); pick = null; }
+        else if (o === "drop") { I.pressAct({ op: "drop", i }); pick = null; }
+        else if (o === "put") { I.pressAct({ op: "put", id: boxId, i }); pick = null; }
+        else if (o === "mod") I.pressAct({ op: "mod", w: i, m: +op.dataset.m });
+        else if (o === "unmod") I.pressAct({ op: "unmod", w: i, j: +op.dataset.j });
+        else if (o === "h0" || o === "h1") { I.pressAct({ op: "swap", a: i, b: o === "h0" ? 0 : 1 }); pick = null; }
+      }
+    } else return;
+    A.ui();
+    later();
     drawInv();
   });
   $("invClose").onclick = () => setInv(false);
-
-  // ── 레벨업 ────────────────────────────────────────────
-  const UP = {};
-  C.UPGRADES.forEach((u) => (UP[u.id] = u));
-  UP.heal = { id: "heal", name: "응급 처치", icon: "➕", desc: "체력 1 회복", max: 99 };
-
-  function openLevelUp() {
-    const me = state.players[PID];
-    setInv(false);
-    I.releaseAll();
-    choiceShownAt = performance.now();
-    $("cards").innerHTML = me.choices.map((id, i) => {
-      const u = UP[id], lv = me.ups[id] || 0;
-      return `<button class="card" data-i="${i}"><span class="key">${i + 1}</span><span class="lvtag">${id === "heal" ? "" : `${lv} → ${lv + 1} / ${u.max}`}</span>` +
-        `<div class="ic">${u.icon}</div><b>${u.name}</b><p>${u.desc}</p></button>`;
-    }).join("");
-    $("owned").textContent = Object.keys(me.ups).map((k) => (UP[k] ? UP[k].icon : "").repeat(me.ups[k])).join("");
-    $("levelup").hidden = false;
-  }
-  function pickChoice(i) {
-    if (!state || $("levelup").hidden) return;
-    if (performance.now() - choiceShownAt < 350) return; // 사격하다 실수로 누르는 것 방지
-    if (Sim.applyChoice(state, PID, i)) {
-      drainEvents();
-      $("levelup").hidden = true;
-      if (Sim.hasPendingChoice(state, PID)) openLevelUp();
-    }
-  }
-  $("cards").addEventListener("click", (e) => {
-    const c = e.target.closest(".card");
-    if (c) pickChoice(+c.dataset.i);
-  });
 
   // ── 일시정지 ──────────────────────────────────────────
   function setPause(v) {
@@ -437,7 +518,7 @@
     $("btnMap").classList.toggle("on", v);
   }
   function toggleMap() {
-    if (mode !== "play" || paused || !$("levelup").hidden) return;
+    if (mode !== "play" || paused) return;
     setMap(!mapOpen);
     A.ui();
   }
@@ -446,14 +527,12 @@
 
   window.addEventListener("keydown", (e) => {
     if (mode === "play" && e.code === "KeyM") toggleMap();
-    if (mode === "play" && $("levelup").hidden && !paused && (e.code === "Digit1" || e.code === "Digit2")) selectSlot(+e.code.slice(5) - 1);
+    if (mode === "play" && !paused && (e.code === "Digit1" || e.code === "Digit2")) selectSlot(+e.code.slice(5) - 1);
     if (mode === "play" && (e.code === "Escape" || e.code === "KeyP")) {
-      if (!$("levelup").hidden) return;
       if (mapOpen && e.code === "Escape") { setMap(false); return; }
       if (invOpen && e.code === "Escape") { setInv(false); return; }
       setPause(!paused);
     }
-    if (!$("levelup").hidden && /^Digit[1-3]$/.test(e.code)) pickChoice(+e.code.slice(5) - 1);
     if (mode === "title" && $("title").hidden === false && e.code === "Enter") startRun();
   });
 
@@ -486,7 +565,7 @@
       `<span>생존 시간</span><b>${fmt(state.time)}</b>` +
       `<span>도달 웨이브</span><b>${won ? "탈출" : reached + " / " + C.WAVES.length}</b>` +
       `<span>처치</span><b>${me.kills}</b>` +
-      `<span>레벨</span><b>${me.level}</b>` +
+      `<span>제작한 청사진</span><b>${Object.keys(me.known).length}</b>` +
       `<span>명중률</span><b>${Math.min(100, acc)}%</b>` +
       `<span>알파 좀비</span><b>${state.bossKilled ? "처치" : "-"}</b>`;
     $("resScrap").textContent = earned;
@@ -542,7 +621,8 @@
   bindHold("btnDash", () => I.pressDash());
   bindHold("btnReload", () => I.pressReload());
   bindHold("btnUse", () => I.pressUse());
-  bindHold("btnBag", () => toggleInv());
+  bindHold("btnBag", () => toggleInv("bag"));
+  bindHold("btnEat", () => I.pressAct({ op: "quick" }));
   document.addEventListener("pointerdown", () => A.unlock(), { once: true });
 
   $("zlist").innerHTML = Object.keys(C.ENEMIES).map((k) => {

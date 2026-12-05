@@ -100,24 +100,53 @@ h2{margin:0 0 12px;font-size:22px;color:var(--amber)}
 #pickHint{position:fixed;left:50%;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 92px);transform:translateX(-50%);font-weight:800;font-size:13px;background:#000a;padding:3px 10px;border:1px solid #ffffff33;white-space:nowrap}
 #pickHint:empty{display:none}
 /* 가방 창 (Tab) */
-#inv{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;width:min(640px,96vw);max-height:92vh;overflow:auto;background:var(--panel);border:2px solid var(--line);padding:14px 16px;box-shadow:0 20px 60px #000c;display:grid;grid-template-columns:200px 1fr;gap:14px}
+#inv{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;width:min(980px,98vw);max-height:94vh;overflow:auto;background:var(--panel);border:2px solid var(--line);padding:10px 14px 14px;box-shadow:0 20px 60px #000c}
 #inv h3{margin:0 0 6px;font-size:15px;color:var(--amber)}
 #inv .x{position:absolute;right:8px;top:6px;background:none;border:0;font-size:20px;color:var(--dim)}
-.stt div{display:flex;justify-content:space-between;font-size:13px;border-bottom:1px dashed #ffffff18;padding:3px 0}
+#inv kbd{font:700 10px monospace;border:1px solid var(--line);padding:0 4px;color:var(--dim)}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{border:2px solid var(--line);background:#0004;padding:6px 14px;font-weight:800}
+.tabs button.on{border-color:var(--amber);background:#d99a3a33}
+.cols{display:flex;gap:14px;align-items:flex-start}
+.cols .col:first-child{width:200px;flex:none}
+#invMain{flex:1;min-width:0}
+#invBox{width:230px;flex:none;border-left:1px solid var(--line);padding-left:12px}
+.body{display:grid;grid-template-columns:repeat(3,58px);gap:5px;justify-content:center;margin-bottom:8px}
+.ic2.eq{border-color:#7dc8ff55}
+.ic2 .ph{opacity:.25;font-size:20px}
+.stt div{display:flex;justify-content:space-between;font-size:12.5px;border-bottom:1px dashed #ffffff18;padding:2px 0}
 .stt span{color:var(--dim)}
-.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
-.ic2{position:relative;aspect-ratio:1;border:2px solid #ffffff22;background:#0006;display:flex;align-items:center;justify-content:center;font-size:24px;padding:0}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;max-width:420px}
+.grid.g4{grid-template-columns:repeat(4,1fr)}
+.ic2{position:relative;aspect-ratio:1;min-width:0;border:2px solid #ffffff22;background:#0006;display:flex;align-items:center;justify-content:center;font-size:24px;padding:0}
 .ic2.hb{border-color:#d99a3a66}
 .ic2.on{border-color:var(--amber);background:#d99a3a33}
 .ic2.pick{border-color:#7dffb0;background:#7dffb033}
+.ic2.bx{border-color:#c8a06a66}
 .ic2 .n{position:absolute;right:3px;bottom:5px;font:800 11px monospace;text-shadow:0 1px 1px #000}
-.ic2 .t{position:absolute;left:3px;top:1px;font:800 9px monospace;color:var(--amber)}
+.ic2 .t{position:absolute;left:3px;top:1px;font:800 9px sans-serif;color:var(--amber)}
+.ic2 .md{position:absolute;left:2px;bottom:4px;font-size:9px}
 .lbl{font-size:11px;color:var(--dim);margin:8px 0 3px}
 #invInfo{margin-top:10px;min-height:64px;font-size:13px;border-top:1px solid var(--line);padding-top:8px}
 #invInfo b{font-size:15px}
-#invInfo .btn.small{margin:6px 6px 0 0}
+#invInfo .btn.small,#invBox .btn.small{margin:6px 6px 0 0}
+.modbox{margin-top:8px;padding:6px 8px;border:1px solid #7dc8ff44;background:#7dc8ff0d}
+.modbox b{font-size:13px!important;color:#9fd8ff}
+.modbox small{color:var(--dim)}
+.modbox .btn.small{padding:3px 10px;font-size:12px}
 #invTip{font-size:11px;color:var(--dim);margin-top:6px}
-@media (max-width:560px){#inv{grid-template-columns:1fr}.hs{width:118px}}
+.recipes{display:flex;flex-direction:column;gap:4px;max-height:62vh;overflow:auto;padding-right:4px}
+.rc{display:flex;align-items:center;gap:8px;border:1px solid #ffffff18;background:#0003;padding:4px 8px}
+.rc.lock{opacity:.5}
+.rc .ri{font-size:22px;width:30px;text-align:center}
+.rc .rn{flex:1;min-width:0;font-size:13px}
+.rc .rn small{display:block;color:var(--dim);font-size:11px}
+.need span{font:700 11px monospace;margin-right:6px}
+.need .ok{color:#8fd16a}.need .no{color:#ff7a5a}
+.need .tag{font:700 10px sans-serif;color:var(--amber)}
+.rc .btn:disabled{opacity:.4;cursor:default}
+@media (max-width:760px){.cols{flex-wrap:wrap}#invBox{width:100%;border:0;padding:0}}
+@media (max-width:560px){.hs{width:118px}}
 #dashcd{position:fixed;left:50%;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 66px);transform:translateX(-50%);width:70px;height:4px;background:#0008}
 #dashfill{display:block;height:100%;background:#cfe0ff}
 #banner{position:fixed;left:0;right:0;top:28%;text-align:center;font-weight:900;font-size:34px;letter-spacing:2px;color:var(--text);text-shadow:0 3px 0 #000,0 0 24px #000;opacity:0;transition:opacity .3s,transform .3s;transform:scale(.9)}
@@ -145,13 +174,28 @@ body.touch.playing #touchBtns{display:flex}
 body.touch #hotbar{left:36%}
 body.touch .hs{width:118px;height:52px}
 body.touch #dashcd,body.touch #pickHint{left:36%}
-body.touch #inv{grid-template-columns:170px 1fr;padding:10px 12px}
+body.touch #inv{padding:6px 10px;max-height:96vh}
+body.touch .tabs{margin-bottom:4px}
+body.touch .tabs button{padding:3px 10px}
+body.touch .tabs kbd{display:none}
+body.touch .cols{gap:10px;flex-wrap:nowrap}
+body.touch .cols .col:first-child{width:132px}
+body.touch .body{grid-template-columns:repeat(3,40px);gap:4px}
+body.touch .grid{grid-template-columns:repeat(6,40px);gap:4px}
+body.touch .grid.g4{grid-template-columns:repeat(4,40px)}
+body.touch .ic2{font-size:18px}
+body.touch .stt div{font-size:10.5px;padding:1px 0}
+body.touch #invBox{width:184px;border-left:1px solid var(--line);padding-left:8px}
+body.touch #inv h3{font-size:13px;margin-bottom:3px}
+body.touch .lbl{margin:4px 0 2px}
+body.touch #invInfo{font-size:12px}
+body.touch #invTip{display:none}
 body.touch .ic2{font-size:20px}
-#btnBag{width:58px!important;height:58px!important;font-size:22px!important}
+#btnBag,#btnEat{width:58px!important;height:58px!important;font-size:22px!important}
 .touchHint{position:fixed;bottom:35%;font-size:13px;color:#fff8;text-align:center;width:40%;pointer-events:none}
 #hintL{left:0}#hintR{right:0}
 
-/* 레벨업 카드 */
+/* 카드 (예전 레벨업 화면 스타일, 지금은 안 씀) */
 #levelup{z-index:25}
 #levelup h2{text-align:center;font-size:28px;margin-bottom:4px;text-shadow:0 2px 0 #000}
 #levelup .sub{text-align:center;margin:0 0 14px}
@@ -188,9 +232,8 @@ body.touch .card .key{display:none}
 
 <!-- ── 게임 중 정보 표시 ── -->
 <div id="hud" hidden>
-  <div id="xpbar"><i id="xpfill"></i></div>
   <div class="hudtop">
-    <div class="hudl"><div id="hp"></div><div id="status"><div id="stH">🍖<b><i id="hungerFill"></i></b></div><div id="stT">💧<b><i id="thirstFill"></i></b></div></div><div class="lv">Lv <span id="lvl">1</span></div><div id="loc"></div></div>
+    <div class="hudl"><div id="hp"></div><div id="status"><div id="stH">🍖<b><i id="hungerFill"></i></b></div><div id="stT">💧<b><i id="thirstFill"></i></b></div></div><div id="loc"></div></div>
     <div class="hudc"><div id="wave">웨이브 1 / 10</div><div id="timer">0:30</div>
       <div id="bossbar" hidden>알파 좀비<div><i id="bossfill"></i></div></div>
       <div id="escbar" hidden><span id="esclabel">탈출 지점으로!</span><div><i id="escfill"></i></div></div>
@@ -208,31 +251,15 @@ body.touch .card .key{display:none}
 <button id="btnMap" aria-label="지도">🗺️ 지도</button>
 <div id="inv" hidden>
   <button class="x" id="invClose">✕</button>
-  <div>
-    <h3>상태</h3>
-    <div class="stt" id="invStat"></div>
-  </div>
-  <div>
-    <h3>가방 <small style="color:var(--dim);font-weight:400">(Tab 닫기)</small></h3>
-    <div class="lbl">손 (하단 바 1·2)</div>
-    <div class="grid" id="invHand"></div>
-    <div class="lbl">가방</div>
-    <div class="grid" id="invBag"></div>
-    <div id="invInfo"></div>
-    <div id="invTip">칸을 누르면 고르고, 고른 상태로 다른 칸을 누르면 자리를 바꿉니다. 같은 탄약·음식은 합쳐집니다.</div>
+  <div class="tabs"><button data-tab="bag">🎒 가방 <kbd>Tab</kbd></button><button data-tab="craft">🔨 제작 <kbd>C</kbd></button></div>
+  <div class="cols">
+    <div class="col"><h3>장비</h3><div id="invEq"></div><div class="stt" id="invStat"></div></div>
+    <div class="col" id="invMain"></div>
+    <div class="col" id="invBox" hidden></div>
   </div>
 </div>
-<div id="touchBtns"><button id="btnBag">🎒</button><button id="btnUse">🚪 문</button><button id="btnReload">장전</button><button id="btnDash">대시</button></div>
+<div id="touchBtns"><button id="btnEat">🍴</button><button id="btnBag">🎒</button><button id="btnUse">🚪 문</button><button id="btnReload">장전</button><button id="btnDash">대시</button></div>
 
-<!-- ── 레벨업 ── -->
-<div id="levelup" class="screen dim" hidden>
-  <div>
-    <h2>레벨 업!</h2>
-    <p class="sub">강화를 하나 고르세요 · 고르는 동안 시간이 멈춥니다</p>
-    <div class="cards" id="cards"></div>
-    <div class="owned" id="owned"></div>
-  </div>
-</div>
 
 <!-- ── 일시정지 ── -->
 <div id="pause" class="screen dim" hidden>
@@ -282,7 +309,10 @@ body.touch .card .key{display:none}
       <span><kbd>R</kbd></span><span>재장전 (탄이 떨어지면 자동)</span>
       <span><kbd>E</kbd></span><span>아이템 줍기 · 문 열기/닫기 (모바일은 ✋/🚪 버튼)</span>
       <span><kbd>1</kbd> <kbd>2</kbd> / 휠</span><span>하단 바 무기·아이템 바꾸기 (클릭 = 사용: 사격·휘두르기·던지기·먹기)</span>
-      <span><kbd>Tab</kbd></span><span>가방 열기/닫기 (모바일은 🎒) — 상태 확인, 아이템 옮기기·사용·버리기</span>
+      <span><kbd>Tab</kbd></span><span>가방 열기/닫기 (모바일은 🎒) — 장비(머리·몸·팔·다리·보조), 아이템 옮기기·사용·버리기, 무기 업그레이드</span>
+      <span><kbd>C</kbd></span><span>제작 탭 — 재료로 바리케이드·덫·작업대·탄약·무기 개조 부품 만들기</span>
+      <span><kbd>E</kbd> (보관함 옆)</span><span>냉장고·서랍·옷장·상자 열기 → 아이템을 눌러 꺼내기, <kbd>F</kbd> 모두 가져가기</span>
+      <span><kbd>Q</kbd></span><span>빠르게 먹기 (가장 필요한 음식·약을 바로 사용. 모바일은 🍴)</span>
       <span><kbd>M</kbd></span><span>지도 열기/닫기 (지도를 보는 동안에도 좀비는 움직입니다)</span>
       <span><kbd>Esc</kbd> / <kbd>P</kbd></span><span>일시정지</span>
       <span>📱 터치</span><span>화면 왼쪽 드래그 = 이동, 오른쪽 드래그 = 조준·사격. 손을 떼면 가까운 좀비를 자동 조준·사격</span>
@@ -296,7 +326,9 @@ body.touch .card .key{display:none}
     🏠 <b>▲ 계단</b>(노란 화살표)은 위층으로, <b>▼ 계단</b>(파란 화살표)은 아래층·지하로 갑니다. 몇몇 집·마트·큰 가게에는 <b>지하실</b>이 있어요 (어두우니 조심). 좀비도 계단을 타고 따라옵니다.<br>
     🎒 <b>파밍</b>: 건물 안에는 무기·탄약·음식·의약품이 떨어져 있습니다 (집 = 음식, 총포사 = 총, 철물점 = 근접 무기…). 무기는 <b>내구도</b>가 있어 다 닳으면 부서지고, 수류탄·화염병은 한 번 쓰면 사라집니다. 시간이 지나면 <b>배고픔·목마름</b>이 줄고, 0이 되면 체력이 깎입니다.<br>
     💥 폭탄 좀비가 터지면 근처 <b>벽이 무너집니다</b>. 숨은 건물도 안전하지 않아요.<br>
-    🪑 가구는 대부분 부술 수 있고, 옷장·냉장고·상자 등에서는 경험치나 아이템이 나오기도 합니다.
+    📦 <b>보관함</b>(냉장고·찬장·옷장·책상·서랍·진열대·상자)에 E를 누르면 안을 볼 수 있어요. 가구를 부수면 내용물이 쏟아지고, 나무·쇠 가구에서는 재료가 나옵니다.<br>
+    📜 <b>청사진</b>을 찾으면 작업대(🛠️ 철물점 등에 있거나 직접 설치)에서 <b>무기 개조 부품</b>을 만들 수 있고, 가방에서 무기를 골라 장착합니다 (무기마다 2칸).<br>
+    🛡️ 머리·몸·팔·다리 장비는 확률로 공격을 막아 줍니다. 보조 칸에는 가방(칸 늘리기)·손전등(지하가 밝아짐)을 답니다.
     <b style="color:#ff7a5a">❗ 표시가 있는 가스통·드럼통</b>은 쏘면 폭발해 주변 좀비와 가구를 날려 버립니다. 너무 가까이 있으면 나도 다칩니다.</p>
     <button class="btn" id="btnHowBack">돌아가기</button>
   </div>

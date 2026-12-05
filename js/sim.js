@@ -61,6 +61,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       items: [],              // 바닥에 떨어진 아이템 { id, it:{k,n,dur,mag}, x, y, fl }
       nades: [],              // 날아가는 수류탄·화염병
       fires: [],              // 화염병 불길
+      traps: [],              // 설치한 가시 덫
       obstacles: [],          // 바위·폐차 (원형) — 나머지 맵 데이터는 world.js가 채움
       escape: null,
       boss: null,             // 보스 id
@@ -80,47 +81,38 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     return s;
   }
 
-  /** 건물마다(층마다) 주울 수 있는 아이템을 흩어 놓음 */
+  /** 보관함(냉장고·서랍·옷장·상자…)마다 내용물을 넣어 둠 */
   function spawnLoot(s) {
-    const W = EFD.World;
-    for (const b of s.buildings) {
-      const table = C.LOOT[b.loot] || C.LOOT.other;
-      const fls = [];
-      for (let f = 0; f < (b.floors || 1); f++) fls.push(f);
-      if (b.basement !== undefined) fls.push(b.basement);
-      const F = W.frameOf(s, b);
-      for (const fl of fls) {
-        const n = Math.min(7, Math.floor((b.w * b.h) / 45000 + 0.6 + rnd(s) * 1.4));
-        for (let i = 0; i < n; i++) {
-          for (let tries = 0; tries < 12; tries++) {
-            const w = W.toW(F, b.x + 30 + rnd(s) * (b.w - 60), b.y + 30 + rnd(s) * (b.h - 60));
-            if (W.blocked(s, w.x, w.y, 14, fl) || !W.inside(s, b, w.x, w.y, -20)) continue;
-            s.items.push({ id: s.nextId++, it: rollLoot(s, table), x: w.x, y: w.y, fl });
-            break;
-          }
-        }
+    const byId = new Map();
+    for (const b of s.buildings) byId.set(b.id, b);
+    for (const q of s.rects) {
+      const o = C.OBJECTS[q.k];
+      if (!o || !o.box) continue;
+      const B = C.BOX[o.box], b = byId.get(q.b);
+      const bt = C.LOOT[(b && b.loot) || "other"] || C.LOOT.other;
+      q.inv = [];
+      const n = B.n[0] + Math.floor(rnd(s) * (B.n[1] - B.n[0] + 1));
+      for (let i = 0; i < n; i++) {
+        let table = B.t === "building" ? bt : B.t;
+        if (table["*"]) { const mine = rnd(s) < table["*"] / 12; table = { ...table }; delete table["*"]; if (mine) table = bt; } // 상자는 가끔 그 건물 물건
+        putBox(q, rollLoot(s, table));
       }
+      const bpk = (o.box === "desk" || o.box === "book" || o.box === "gun" ? 2 : 1) * C.BP_CHANCE;
+      if (rnd(s) < bpk) putBox(q, newItem(pickBp(s)));
     }
+  }
+  function pickBp(s) {
+    const ks = Object.keys(IT).filter((k) => IT[k].t === "bp");
+    return ks[Math.floor(rnd(s) * ks.length)];
+  }
+  function putBox(q, it) {
+    const d = IT[it.k];
+    if (d.max) for (const o of q.inv) if (o.k === it.k && o.n < d.max) { const mv = Math.min(d.max - o.n, it.n); o.n += mv; it.n -= mv; if (it.n <= 0) return; }
+    if (q.inv.length < 12) q.inv.push(it);
   }
 
   function makePlayer(s, info, x, y) {
     const P = C.PLAYER, m = info.meta || {};
-    // st: 레벨업 강화 (무기 능력치에 곱하거나 더함)
-    const st = {
-      dmgMul: 1 + 0.08 * (m.m_dmg || 0),
-      rateMul: 1,
-      magUp: 0,
-      reloadMul: Math.pow(0.93, m.m_reload || 0),
-      velMul: 1, rangeMul: 1,
-      multi: 0, pierce: 0,
-      crit: C.WEAPON.crit,
-      kbMul: 1,
-      explosive: 0,
-      moveSpeed: P.moveSpeed * (1 + 0.05 * (m.m_speed || 0)),
-      dashCd: P.dashCd,
-      magnet: P.magnet * (1 + 0.2 * (m.m_magnet || 0)),
-      regen: 0,
-    };
     const maxHp = P.maxHp + (m.m_hp || 0);
     const p = {
       id: info.id, name: info.name || info.id,
@@ -129,17 +121,19 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       iframe: 0, hurt: 0,
       dashT: 0, dashCd: 0, ddx: 0, ddy: 0,
       reloadT: 0, reloadMax: 0, fireCd: 0, swingT: 0, useT: 0,
-      inv: new Array(2 + C.INV_SIZE).fill(null), // 0·1 = 하단 바, 나머지 = 가방
-      sel: 0,                                    // 지금 손에 든 하단 바 칸
+      inv: new Array(2 + C.INV_SIZE).fill(null), // 0·1 = 하단 바, 나머지 = 가방 (쓸 수 있는 칸 수는 cap)
+      cap: P.bag,
+      eq: { head: null, body: null, arms: null, legs: null, acc1: null, acc2: null }, // 입은 장비
+      known: {},                                 // 찾은 청사진 (개조 부품 이름 → true)
+      sel: 0,
       hunger: 100, thirst: 100, starveT: 0,
       prevFire: false, dryT: 0,
-      xp: 0, level: 1, xpNext: C.XP_BASE,
-      pendingLevels: 0, choices: null,
-      ups: {}, st,
-      regenT: 0,
+      meta: { dmg: 1 + 0.08 * (m.m_dmg || 0), reload: Math.pow(0.93, m.m_reload || 0), speed: 1 + 0.05 * (m.m_speed || 0), bag: m.m_magnet || 0 },
+      st: null,
       kills: 0, shots: 0, hits: 0,
       in: { mx: 0, my: 0, a: 0, fire: false },
     };
+    recalc(p);
     // 시작 장비: 무작위 원거리 무기(탄창 가득) + 그 탄약
     const gk = C.START_GUNS[Math.floor(rnd(s) * C.START_GUNS.length)], g = C.ITEMS[gk];
     const gun = newItem(gk);
@@ -147,8 +141,30 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     p.inv[0] = gun;
     const extra = Math.max(8, Math.round(g.mag * (g.mag <= 1 ? 16 : g.mag <= 6 ? 4.5 : 3.5)));
     addItem(p, newItem(g.ammo, Math.min(extra, C.ITEMS[g.ammo].max)));
-    if (m.m_start) gainLevel(s, p);
+    if (m.m_start) { addItem(p, newItem("bandage", 2)); addItem(p, newItem("can", 1)); addItem(p, newItem("water", 1)); }
     return p;
+  }
+
+  /** 장비·영구 강화로 정해지는 능력치를 다시 계산 */
+  const SLOTS = ["head", "body", "arms", "legs", "acc1", "acc2"];
+  function recalc(p) {
+    const P = C.PLAYER, M = p.meta;
+    const st = { dmgMul: M.dmg, meleeMul: 1, reloadMul: M.reload, moveSpeed: P.moveSpeed * M.speed, dashCd: P.dashCd, crit: C.WEAPON.crit, def: 0, light: 0 };
+    let bag = 0;
+    for (const sl of SLOTS) {
+      const it = p.eq[sl];
+      if (!it) continue;
+      const d = IT[it.k];
+      if (d.def) st.def += d.def;
+      if (d.reload) st.reloadMul *= d.reload;
+      if (d.melee) st.meleeMul *= d.melee;
+      if (d.speed) st.moveSpeed *= d.speed;
+      if (d.light) st.light = Math.max(st.light, d.light);
+      if (d.bag) bag = Math.max(bag, d.bag);
+    }
+    st.def = Math.min(0.65, st.def);
+    p.st = st;
+    p.cap = Math.min(C.INV_SIZE, P.bag + M.bag + bag);
   }
 
   // ── 아이템 · 가방 ───────────────────────────────────────
@@ -175,7 +191,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     // 무기는 빈 하단 바 칸에 먼저, 나머지는 가방에 먼저
     const order = [];
     if (isHand(d)) order.push(0, 1);
-    for (let i = 2; i < p.inv.length; i++) order.push(i);
+    for (let i = 2; i < 2 + p.cap; i++) order.push(i);
     if (!isHand(d)) order.push(0, 1);
     for (const i of order) if (!p.inv[i]) { p.inv[i] = it; return 0; }
     return d.max ? it.n : 1;
@@ -199,19 +215,28 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   }
   function rollLoot(s, table) {
     const k = pickWeighted(s, table), d = IT[k];
-    const it = newItem(k, d.t === "ammo" ? d.pack[0] + Math.floor(rnd(s) * (d.pack[1] - d.pack[0] + 1)) : 1);
+    const it = newItem(k, d.pack ? d.pack[0] + Math.floor(rnd(s) * (d.pack[1] - d.pack[0] + 1)) : 1);
     if (it.dur) it.dur = Math.max(1, Math.round(d.dur * (0.35 + rnd(s) * 0.65))); // 주운 무기는 조금 닳아 있음
     if (d.t === "gun") it.mag = Math.floor(rnd(s) * (d.mag + 1));
     return it;
   }
-  /** 무기 실제 능력치 (레벨업 강화 반영) */
-  function gunStats(p, d) {
-    const m = p.st;
+  /** 무기에 단 개조 부품 효과를 모음 */
+  function modFx(it) {
+    const f = { dmg: 1, rate: 1, mag: 1, spread: 1, range: 1, crit: 0, pierce: 0, exp: 0, kb: 1, wear: 1 };
+    for (const k of it.mods || []) {
+      const x = IT[k].fx;
+      for (const n in x) { if (n === "crit" || n === "pierce" || n === "exp") f[n] += x[n]; else f[n] *= x[n]; }
+    }
+    return f;
+  }
+  /** 총의 실제 능력치 (개조 부품·장비·영구 강화 반영) */
+  function gunStats(p, d, it) {
+    const m = p.st, f = modFx(it || {});
     return {
-      dmg: d.dmg * m.dmgMul, rate: d.rate * m.rateMul, mag: Math.max(1, Math.round(d.mag * (1 + 0.35 * m.magUp))),
-      reload: d.reload * m.reloadMul, speed: d.speed * m.velMul, range: d.range * m.rangeMul,
-      spread: d.spread + 0.04 * m.multi, pellets: d.pellets + m.multi, pierce: (d.pierce || 0) + m.pierce,
-      crit: m.crit, kb: d.kb * m.kbMul, exp: m.explosive,
+      dmg: d.dmg * m.dmgMul * f.dmg, rate: d.rate * f.rate, mag: Math.max(1, Math.round(d.mag * f.mag)),
+      reload: d.reload * m.reloadMul, speed: d.speed, range: d.range * f.range,
+      spread: d.spread * f.spread, pellets: d.pellets, pierce: (d.pierce || 0) + f.pierce,
+      crit: m.crit + f.crit, kb: d.kb * f.kb, exp: f.exp,
     };
   }
   const FIST = { k: "fist" };
@@ -221,62 +246,10 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   function wear(s, p, slot) {
     const it = p.inv[slot];
     if (!it || it.dur === undefined) return;
+    const w = modFx(it).wear;
+    if (w < 1 && rnd(s) > w) return; // 강화 손잡이: 가끔 안 닳음
     it.dur--;
     if (it.dur <= 0) { p.inv[slot] = null; ev(s, { t: "wbreak", pid: p.id, k: it.k, x: p.x, y: p.y }); }
-  }
-
-  // ── 레벨업 / 업그레이드 ─────────────────────────────────
-  function gainLevel(s, p) {
-    p.level++;
-    p.xpNext = Math.round(C.XP_BASE * Math.pow(C.XP_GROWTH, p.level - 1));
-    p.pendingLevels++;
-    if (!p.choices) rollChoices(s, p);
-    ev(s, { t: "levelup", pid: p.id, x: p.x, y: p.y });
-  }
-
-  function rollChoices(s, p) {
-    const pool = C.UPGRADES.filter((u) => (p.ups[u.id] || 0) < u.max).map((u) => u.id);
-    const out = [];
-    while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(rnd(s) * pool.length), 1)[0]);
-    if (!out.length) out.push("heal");
-    p.choices = out;
-  }
-
-  /** 플레이어가 레벨업 카드 중 하나를 골랐을 때 호출 (멀티플레이에선 서버가 호출) */
-  function applyChoice(s, pid, idx) {
-    const p = s.players[pid];
-    if (!p || !p.choices || idx < 0 || idx >= p.choices.length) return false;
-    const id = p.choices[idx];
-    applyUpgrade(p, id);
-    p.pendingLevels--;
-    p.choices = null;
-    if (p.pendingLevels > 0) rollChoices(s, p);
-    ev(s, { t: "upgrade", pid, id });
-    return true;
-  }
-
-  function applyUpgrade(p, id) {
-    const st = p.st;
-    p.ups[id] = (p.ups[id] || 0) + 1;
-    const n = p.ups[id];
-    switch (id) {
-      case "dmg": st.dmgMul *= 1.25; break;
-      case "rate": st.rateMul *= 1.18; break;
-      case "mag": st.magUp += 1; break;
-      case "reload": st.reloadMul *= 0.8; break;
-      case "multi": st.multi += 1; break;
-      case "pierce": st.pierce += 1; break;
-      case "velocity": st.velMul *= 1.2; st.rangeMul *= 1.15; break;
-      case "speed": st.moveSpeed *= 1.1; break;
-      case "hp": p.maxHp += 1; p.hp = p.maxHp; break;
-      case "dash": st.dashCd *= 0.8; break;
-      case "magnet": st.magnet *= 1.5; break;
-      case "crit": st.crit += 0.1; break;
-      case "explosive": st.explosive = 40 + 22 * (n - 1); break;
-      case "knock": st.kbMul *= 1.6; break;
-      case "regen": st.regen = [40, 28, 18][Math.min(n, 3) - 1]; break;
-      case "heal": p.hp = Math.min(p.maxHp, p.hp + 1); break;
-    }
   }
 
   // ── 공간 분할 격자 (좀비가 많아도 충돌 계산이 빠르도록) ─────
@@ -356,8 +329,8 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     buildGrid(s);
     updateBullets(s);
     updateEnemyBullets(s);
-    updateGems(s);
     updateNades(s);
+    updateTraps(s);
     updateEscape(s);
 
     s.enemies = s.enemies.filter((e) => !e.dead);
@@ -367,6 +340,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     s.items = s.items.filter((g) => !g.dead);
     s.nades = s.nades.filter((g) => !g.dead);
     s.fires = s.fires.filter((g) => g.t > 0);
+    if (s.traps.some((g) => g.dead)) s.traps = s.traps.filter((g) => !g.dead);
 
     if (s.phase !== "won" && livingPlayers(s).length === 0) {
       s.phase = "lost";
@@ -383,13 +357,6 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     p.dashCd = Math.max(0, p.dashCd - DT);
     p.fireCd = Math.max(0, p.fireCd - DT);
 
-    if (st.regen > 0 && p.hp < p.maxHp) {
-      p.regenT += DT;
-      if (p.regenT >= st.regen) {
-        p.regenT = 0; p.hp++;
-        ev(s, { t: "heal", pid: p.id, x: p.x, y: p.y });
-      }
-    }
 
     if (typeof inp.a === "number" && isFinite(inp.a)) p.a = inp.a;
 
@@ -440,7 +407,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
         p.reloadT -= DT;
         if (p.reloadT <= 0) {
           p.reloadT = 0;
-          const g = gunStats(p, h.d);
+          const g = gunStats(p, h.d, h.it);
           h.it.mag += takeAmmo(p, h.d.ammo, g.mag - h.it.mag);
           ev(s, { t: "reloaded", pid: p.id });
         }
@@ -463,10 +430,11 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
           if (p.inv[p.sel] && h.it.mag <= 0) startReload(s, p);
         }
       } else if (d.t === "melee") {
-        if (p.fireCd <= 0) { swing(s, p, d); p.fireCd = 1 / (d.rate * p.st.rateMul); }
+        if (p.fireCd <= 0) { swing(s, p, d, h.it); p.fireCd = 1 / d.rate; }
       } else if (d.t === "throw") {
         if (press && p.fireCd <= 0) { throwNade(s, p, h.it.k, d); p.fireCd = 0.6; }
       } else if ((d.t === "food" || d.t === "med") && press && p.useT <= 0) consume(s, p, p.sel);
+      else if (d.t === "build" && press && p.fireCd <= 0) { placeBuild(s, p, p.sel); p.fireCd = 0.3; }
     }
   }
 
@@ -503,7 +471,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
 
   function invAction(s, p, a) {
     if (!a || typeof a !== "object") return;
-    const N = p.inv.length, ok = (i) => Number.isInteger(i) && i >= 0 && i < N;
+    const N = 2 + p.cap, ok = (i) => Number.isInteger(i) && i >= 0 && i < N;
     if (a.op === "cycle") a = { op: "sel", i: 1 - p.sel };
     if (a.op === "sel" && (a.i === 0 || a.i === 1)) { if (p.sel !== a.i) { p.sel = a.i; p.reloadT = 0; ev(s, { t: "equip", pid: p.id }); } }
     else if (a.op === "swap" && ok(a.a) && ok(a.b) && a.a !== a.b) {
@@ -517,6 +485,13 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       if (a.a === p.sel || a.b === p.sel) p.reloadT = 0;
       ev(s, { t: "invmove", pid: p.id });
     } else if (a.op === "use" && ok(a.i)) consume(s, p, a.i);
+    else if (a.op === "quick") quickEat(s, p);
+    else if (a.op === "equip" && ok(a.i)) equip(s, p, a.i);
+    else if (a.op === "unequip" && SLOTS.includes(a.slot)) unequip(s, p, a.slot);
+    else if (a.op === "mod" && ok(a.w) && ok(a.m)) attachMod(s, p, a.w, a.m);
+    else if (a.op === "unmod" && ok(a.w) && Number.isInteger(a.j)) detachMod(s, p, a.w, a.j);
+    else if (a.op === "craft" && Number.isInteger(a.r)) craft(s, p, a.r);
+    else if (a.op === "take" || a.op === "takeall" || a.op === "put") boxAction(s, p, a);
     else if (a.op === "drop" && ok(a.i) && p.inv[a.i]) {
       dropItem(s, p.inv[a.i], p.x, p.y, p.fl);
       p.inv[a.i] = null;
@@ -534,6 +509,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
       if (d < bd) { bd = d; best = g; }
     }
     if (!best) return false;
+    if (IT[best.it.k].t === "bp") { learn(s, p, best.it.k); best.dead = true; return true; }
     const left = addItem(p, best.it);
     if (left > 0 && (!IT[best.it.k].max || left === best.it.n)) { ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y }); return true; }
     if (left > 0) best.it.n = left; else best.dead = true;
@@ -541,10 +517,183 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     return true;
   }
 
+  function learn(s, p, k) {
+    const m = IT[k].mod, had = p.known[m];
+    p.known[m] = true;
+    ev(s, { t: "learn", pid: p.id, k: m, again: !!had });
+  }
+  /** Q: 가장 필요한 것부터 빠르게 먹기 (체력 → 목마름·배고픔 중 낮은 쪽) */
+  function quickEat(s, p) {
+    if (p.useT > 0) return;
+    let best = -1, bs = 0;
+    for (let i = 0; i < 2 + p.cap; i++) {
+      const it = p.inv[i];
+      if (!it) continue;
+      const d = IT[it.k];
+      let sc = 0;
+      if (d.t === "med" && p.hp < p.maxHp) sc = 300 + d.hp;
+      if (d.t === "food") sc = Math.min(Math.max(0, d.water || 0), 100 - p.thirst) * (p.thirst < p.hunger ? 1.5 : 1)
+        + Math.min(d.food || 0, 100 - p.hunger) * (p.hunger <= p.thirst ? 1.5 : 1) + Math.min(0, d.water || 0);
+      if (sc > bs) { bs = sc; best = i; }
+    }
+    if (best >= 0 && bs > 4) consume(s, p, best);
+    else ev(s, { t: "full", pid: p.id });
+  }
+  /** 장비 입기 (가방 칸 i의 아이템을 맞는 부위에) */
+  function equip(s, p, i) {
+    const it = p.inv[i];
+    if (!it || IT[it.k].t !== "wear") return;
+    let sl = IT[it.k].slot;
+    if (sl === "acc") sl = !p.eq.acc1 ? "acc1" : !p.eq.acc2 ? "acc2" : "acc1";
+    const old = p.eq[sl], before = p.cap;
+    p.eq[sl] = it; p.inv[i] = old;
+    recalc(p);
+    // 가방을 바꿔서 칸이 줄면, 없어지는 칸이 비어 있어야 함
+    for (let k = 2 + p.cap; k < 2 + before; k++) if (p.inv[k]) {
+      p.eq[sl] = old; p.inv[i] = it; recalc(p);
+      ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y });
+      return;
+    }
+    ev(s, { t: "wear", pid: p.id, k: it.k });
+  }
+  function unequip(s, p, sl) {
+    const it = p.eq[sl];
+    if (!it) return;
+    p.eq[sl] = null;
+    const before = p.cap;
+    recalc(p);
+    let bad = false, slot = -1;
+    for (let k = 2 + p.cap; k < 2 + before; k++) if (p.inv[k]) bad = true;
+    if (!bad) for (let k = 2; k < 2 + p.cap && slot < 0; k++) if (!p.inv[k]) slot = k;
+    if (!bad && slot < 0) for (let k = 0; k < 2 && slot < 0; k++) if (!p.inv[k]) slot = k;
+    if (bad || slot < 0) { p.eq[sl] = it; recalc(p); ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y }); return; }
+    p.inv[slot] = it;
+    ev(s, { t: "wear", pid: p.id, k: it.k });
+  }
+  /** 무기 개조: 가방 칸 m의 개조 부품을 칸 w의 무기에 닮 */
+  function attachMod(s, p, w, m) {
+    const W = p.inv[w], M = p.inv[m];
+    if (!W || !M) return;
+    const dw = IT[W.k], dm = IT[M.k];
+    if (dm.t !== "mod" || (dw.t !== "gun" && dw.t !== "melee")) return;
+    if (dm.for !== "any" && dm.for !== dw.t) return;
+    W.mods = W.mods || [];
+    if (W.mods.length >= C.MOD_SLOTS || W.mods.includes(M.k)) return;
+    W.mods.push(M.k);
+    if (M.n > 1) M.n--; else p.inv[m] = null;
+    ev(s, { t: "mod", pid: p.id, k: M.k });
+  }
+  function detachMod(s, p, w, j) {
+    const W = p.inv[w];
+    if (!W || !W.mods || !W.mods[j]) return;
+    if (addItem(p, newItem(W.mods[j])) > 0) { ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y }); return; }
+    W.mods.splice(j, 1);
+    const dw = IT[W.k];
+    if (dw.t === "gun") W.mag = Math.min(W.mag, gunStats(p, dw, W).mag);
+    if (w === p.sel) p.reloadT = 0;
+    ev(s, { t: "mod", pid: p.id });
+  }
+  /** 작업대(원래 있던 것 또는 직접 설치한 것) 근처인지 */
+  function nearBench(s, p) {
+    let ok = false;
+    EFD.World.rectsNear(s, p.x, p.y, C.BENCH_DIST, p.fl || 0, (q) => { if (q.k === "workbench" || q.k === "pbench") ok = true; });
+    return ok;
+  }
+  function countItem(p, k) { let n = 0; for (let i = 0; i < 2 + p.cap; i++) { const o = p.inv[i]; if (o && o.k === k) n += o.n || 1; } return n; }
+  function canCraft(s, p, r) {
+    if (r.bp && !p.known[r.out]) return false;
+    if (r.bench && !nearBench(s, p)) return false;
+    for (const k in r.need) if (countItem(p, k) < r.need[k]) return false;
+    return true;
+  }
+  function craft(s, p, ri) {
+    const r = C.RECIPES[ri];
+    if (!r || !canCraft(s, p, r)) { ev(s, { t: "nocraft", pid: p.id }); return; }
+    for (const k in r.need) {
+      let want = r.need[k];
+      for (let i = 2 + p.cap - 1; i >= 0 && want > 0; i--) {
+        const o = p.inv[i];
+        if (!o || o.k !== k) continue;
+        const mv = Math.min(o.n || 1, want);
+        want -= mv;
+        if (o.n && o.n > mv) o.n -= mv; else p.inv[i] = null;
+      }
+    }
+    const it = newItem(r.out, r.n);
+    if (addItem(p, it) > 0) { dropItem(s, it, p.x, p.y, p.fl); ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y }); }
+    ev(s, { t: "craft", pid: p.id, k: r.out, n: r.n });
+  }
+  /** 보관함에서 꺼내기 / 모두 꺼내기 / 넣기 (손 닿는 곳의 보관함만) */
+  function boxAction(s, p, a) {
+    const q = EFD.World.boxNear(s, p, 30);
+    if (!q || q.id !== a.id) return;
+    if (a.op === "put") {
+      if (!Number.isInteger(a.i) || a.i < 0 || a.i >= 2 + p.cap || !p.inv[a.i] || q.inv.length >= 12) return;
+      q.inv.push(p.inv[a.i]);
+      p.inv[a.i] = null;
+      if (a.i === p.sel) p.reloadT = 0;
+      ev(s, { t: "invmove", pid: p.id });
+      return;
+    }
+    const list = a.op === "take" ? [a.i] : q.inv.map((_, i) => i).reverse();
+    let got = null, full = false;
+    for (const i of list) {
+      const it = q.inv[i];
+      if (!it) continue;
+      if (IT[it.k].t === "bp") { learn(s, p, it.k); q.inv.splice(i, 1); continue; }
+      const n0 = it.n, left = addItem(p, it);
+      if (left === 0) { q.inv.splice(i, 1); got = it.k; }
+      else { if (IT[it.k].max && left < n0) { it.n = left; got = it.k; } full = true; }
+    }
+    if (got) ev(s, { t: "loot", pid: p.id, k: a.op === "take" ? got : null, x: p.x, y: p.y });
+    if (full) ev(s, { t: "invfull", pid: p.id, x: p.x, y: p.y });
+  }
+  /** 설치물 놓기: 바리케이드·작업대는 바라보는 앞에 가로로, 가시 덫은 바닥에 */
+  function placeBuild(s, p, slot) {
+    const it = p.inv[slot], k = it.k, fl = p.fl || 0;
+    const dist = k === "spikes" ? 40 : 48;
+    const x = p.x + Math.cos(p.a) * (p.r + dist), y = p.y + Math.sin(p.a) * (p.r + dist);
+    let ok = false;
+    if (k === "spikes") {
+      ok = !EFD.World.blocked(s, x, y, 10, fl) && !s.traps.some((g) => !g.dead && g.fl === fl && Math.hypot(g.x - x, g.y - y) < 30);
+      if (ok) s.traps.push({ id: s.nextId++, x, y, fl, r: C.TRAP.r, uses: C.TRAP.uses, dead: false });
+    } else {
+      // 설치물마다 작은 좌표계(돌아간 frame)를 만들어 바라보는 방향에 맞춤
+      const a = p.a + Math.PI / 2, w = k === "barricade" ? 72 : 60, h = k === "barricade" ? 14 : 30;
+      const F = { wx: x, wy: y, lx: 0, ly: 0, a, c: Math.cos(a), s: Math.sin(a), id: s.frames.length };
+      s.frames.push(F);
+      const q = { x: -w / 2, y: -h / 2, w, h, k, b: 0, fl, fr: F.id };
+      const o = C.OBJECTS[k];
+      if (o && o.hp) { q.hp = o.hp; q.mhp = o.hp; }
+      const inWay = (o2) => !o2.dead && (o2.fl || 0) === fl && Math.hypot(o2.x - x, o2.y - y) < Math.hypot(w, h) / 2 + o2.r;
+      ok = EFD.World.rectFree(s, q) && !s.enemies.some(inWay) && !Object.values(s.players).some((pl) => pl.alive && inWay(pl));
+      if (ok) EFD.World.addRect(s, q);
+      else s.frames.pop();
+    }
+    if (!ok) { ev(s, { t: "noplace", pid: p.id }); return; }
+    it.n--;
+    if (it.n <= 0) p.inv[slot] = null;
+    ev(s, { t: "build", pid: p.id, k, x, y, fl });
+  }
+  /** 가시 덫: 밟은 좀비는 피해를 받고 잠깐 느려짐 */
+  function updateTraps(s) {
+    for (const g of s.traps) {
+      if (g.dead) continue;
+      forNear(g.x, g.y, g.r + 30, (e) => {
+        if (g.dead || e.dead || (e.fl || 0) !== g.fl || (e.trapCd || 0) > s.time) return;
+        if (Math.hypot(e.x - g.x, e.y - g.y) > g.r + e.r * 0.6) return;
+        e.trapCd = s.time + 0.6;
+        e.slowT = s.time + 1.2;
+        damageEnemy(s, e, C.TRAP.dmg, 0, 0, 0, null, false);
+        if (--g.uses <= 0) { g.dead = true; ev(s, { t: "trapbreak", x: g.x, y: g.y, fl: g.fl }); }
+      });
+    }
+  }
+
   function startReload(s, p) {
     const h = held(p);
     if (p.reloadT > 0 || !h || h.d.t !== "gun") return false;
-    const g = gunStats(p, h.d);
+    const g = gunStats(p, h.d, h.it);
     if (h.it.mag >= g.mag) return false;
     if (countAmmo(p, h.d.ammo) <= 0) return false;
     p.reloadT = p.reloadMax = g.reload;
@@ -572,8 +721,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   }
 
   /** 근접 무기 휘두르기: 앞쪽 부채꼴 안의 좀비·가구를 침 */
-  function swing(s, p, d) {
-    const reach = d.reach, half = d.arc / 2, dmg = d.dmg * p.st.dmgMul;
+  function swing(s, p, d, it) {
+    const f = modFx(it || {});
+    const reach = d.reach, half = d.arc / 2, dmg = d.dmg * p.st.dmgMul * p.st.meleeMul * f.dmg;
     let hitAny = false;
     const fl = p.fl || 0, hits = [];
     forNear(p.x, p.y, reach + 50, (e) => {
@@ -587,7 +737,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     });
     for (const e of hits) {
       const dx = e.x - p.x, dy = e.y - p.y, dl = Math.hypot(dx, dy) || 1;
-      damageEnemy(s, e, dmg, dx / dl, dy / dl, d.kb * p.st.kbMul, p.id, rnd(s) < p.st.crit);
+      damageEnemy(s, e, dmg, dx / dl, dy / dl, d.kb * f.kb, p.id, rnd(s) < p.st.crit);
       hitAny = true;
     }
     // 앞의 가구·문도 부숨 (파밍용)
@@ -650,6 +800,15 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
 
   function hurtPlayer(s, p, dmg, sx, sy) {
     if (!p.alive || p.iframe > 0) return;
+    // 방어구: 확률로 공격을 막고, 막은 장비는 조금 닳음
+    if (p.st.def > 0 && rnd(s) < p.st.def) {
+      const worn = SLOTS.filter((sl) => p.eq[sl] && IT[p.eq[sl].k].def);
+      const sl = worn[Math.floor(rnd(s) * worn.length)], it = p.eq[sl];
+      p.iframe = C.PLAYER.iframe * 0.6;
+      ev(s, { t: "block", pid: p.id, x: p.x, y: p.y, fl: p.fl || 0, k: it.k });
+      if (--it.dur <= 0) { p.eq[sl] = null; recalc(p); ev(s, { t: "wbreak", pid: p.id, k: it.k, x: p.x, y: p.y }); }
+      return;
+    }
     p.hp -= dmg;
     p.iframe = C.PLAYER.iframe;
     p.hurt = 0.35;
@@ -823,6 +982,7 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     // 넉백 감쇠
     const decay = Math.exp(-9 * DT);
     e.kx *= decay; e.ky *= decay;
+    if (e.slowT && e.slowT > s.time) { mvx *= C.TRAP.slow; mvy *= C.TRAP.slow; }
     e.x += (mvx + e.kx) * DT;
     e.y += (mvy + e.ky) * DT;
     pushOutObstacles(s, e);
@@ -897,20 +1057,8 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     if (pid && s.players[pid]) s.players[pid].kills++;
     s.scrap += cfg.scrap;
     ev(s, { t: "kill", x: e.x, y: e.y, fl: e.fl || 0, type: e.type, r: e.r });
-    // 경험치 떨어뜨리기
-    let xp = cfg.xp;
-    const pieces = Math.min(xp, cfg.boss ? 12 : 3);
-    for (let i = 0; i < pieces; i++) {
-      const v = Math.ceil(xp / (pieces - i));
-      xp -= v;
-      const a = rnd(s) * TAU, d = pieces > 1 ? rrange(s, 4, e.r) : 0;
-      s.gems.push({ id: s.nextId++, x: e.x + Math.cos(a) * d, y: e.y + Math.sin(a) * d, v, pull: false, fl: e.fl || 0 });
-    }
-    if (s.gems.length > 400) {
-      const g = s.gems.shift();
-      s.gems[s.gems.length - 1].v += g.v;
-    }
-    if (rnd(s) < (cfg.boss ? 1 : C.ZOMBIE_DROP)) dropItem(s, rollLoot(s, cfg.boss ? C.LOOT.gun : { a9: 3, a12: 2, a76: 1.5, arrow: 1, can: 1, water: 1.5, choco: 1, bandage: 1.5 }), e.x, e.y, e.fl || 0);
+    if (rnd(s) < (cfg.boss ? 1 : C.ZOMBIE_DROP)) dropItem(s, rollLoot(s, cfg.boss ? C.BOX.gun.t : { a9: 3, a12: 2, a76: 1.5, arrow: 1, can: 1, water: 1.5, choco: 1, bandage: 1.5, cloth: 2, metal: 1.5, parts: 1 }), e.x, e.y, e.fl || 0);
+    if (cfg.boss) dropItem(s, newItem(pickBp(s)), e.x, e.y, e.fl || 0);
     if (e.type === "bomber") {
       explode(s, e.x, e.y, cfg.blastR, cfg.dmg, cfg.blastDmgEnemy, null, e.fl || 0, true); // 폭탄 좀비 폭발은 벽도 무너뜨림
     }
@@ -947,6 +1095,9 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   }
 
   // ── 부서지는 사물 ──────────────────────────────────────
+  const SALVAGE = { bookshelf: "wood", cupboard: "wood", table: "wood", chair: "wood", wardrobe: "wood", desk: "wood", nightstand: "wood", crate: "wood",
+    coffee: "wood", bench: "wood", door: "wood", barricade: "wood", pbench: "wood", shelf: "metal", fridge: "metal", cart: "metal", rack: "metal", gunrack: "metal",
+    tv: "parts", pc: "parts", machine: "parts", sofa: "cloth", armchair: "cloth", bed: "cloth", trash: "metal" };
   function damageObject(s, q, dmg, pid) {
     if (q.dead || !q.hp) return;
     q.hp -= dmg;
@@ -956,15 +1107,11 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     EFD.World.destroyRect(s, q);
     const o = C.OBJECTS[q.k] || {};
     ev(s, { t: "smash", id: q.id, k: q.k, x: cx, y: cy, w: q.w, h: q.h, fl, boom: !!o.boom });
-    if (o.loot && rnd(s) < o.loot) {
-      // 부서진 가구에서: 절반은 경험치, 절반은 아이템 (냉장고는 음식, 총기 진열장은 총·탄약, 나머지는 그 건물 종류에 맞게)
-      if (rnd(s) < 0.45) s.gems.push({ id: s.nextId++, x: cx, y: cy, v: rnd(s) < 0.3 ? 2 : 1, pull: false, fl });
-      else {
-        const b = q.b && s.buildings.find((x) => x.id === q.b);
-        const table = q.k === "fridge" ? { can: 2, water: 3, soda: 3, bread: 1 } : q.k === "gunrack" ? C.LOOT.gun : C.LOOT[(b && b.loot) || "other"] || C.LOOT.other;
-        dropItem(s, rollLoot(s, table), cx, cy, fl);
-      }
-    }
+    // 보관함이 부서지면 내용물이 쏟아짐
+    if (q.inv) { for (const it of q.inv) dropItem(s, it, cx, cy, fl); q.inv = null; }
+    // 나무·쇠로 된 가구는 재료가 나옴
+    const mat = SALVAGE[q.k];
+    if (mat && rnd(s) < 0.6) dropItem(s, newItem(mat, 1 + Math.floor(rnd(s) * 2)), cx, cy, fl);
     if (o.boom) { const B = C.OBJ_BLAST; explode(s, cx, cy, B.r, B.dmgPlayer, B.dmgEnemy, pid, fl); }
   }
 
@@ -1026,26 +1173,6 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
   }
 
   // ── 경험치 ─────────────────────────────────────────────
-  function updateGems(s) {
-    for (const g of s.gems) {
-      const p = nearestPlayer(s, g.x, g.y, g.fl, true);
-      if (!p) continue;
-      const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy);
-      if (d < p.st.magnet || g.pull) {
-        g.pull = true;
-        const sp = 260 + Math.max(0, 700 - d) * 0.9;
-        g.x += (dx / (d || 1)) * sp * DT;
-        g.y += (dy / (d || 1)) * sp * DT;
-      }
-      if (d < p.r + 8) {
-        g.dead = true;
-        p.xp += g.v;
-        ev(s, { t: "pickup", pid: p.id });
-        while (p.xp >= p.xpNext) { p.xp -= p.xpNext; gainLevel(s, p); }
-      }
-    }
-  }
-
   // ── 탈출 ───────────────────────────────────────────────
   function updateEscape(s) {
     const z = s.escape;
@@ -1068,10 +1195,11 @@ var EFD = (globalThis.EFD = globalThis.EFD || {});
     DT,
     createState,
     step,
-    applyChoice,
     isOver: (s) => s.phase === "won" || s.phase === "lost",
     // 화면 쪽에서 쓰기 위한 보조 함수
-    hasPendingChoice: (s, pid) => !!(s.players[pid] && s.players[pid].alive && s.players[pid].choices),
+    gunStats: (p, it) => gunStats(p, C.ITEMS[it.k], it),
+    canCraft: (s, p, r) => canCraft(s, p, r),
+    nearBench: (s, p) => nearBench(s, p),
   };
 })();
 

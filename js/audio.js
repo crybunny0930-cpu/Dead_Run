@@ -143,6 +143,13 @@ EFD.Audio = (function () {
       case "dry": if (mine) tone(1500, 0.03, "square", 0.08); break;
       case "invfull": case "full": if (mine) tone(160, 0.1, "square", 0.1); break;
       case "wbreak": if (mine) { noise(0.2, 2500, "highpass", 0.3); tone(300, 0.2, "sawtooth", 0.1, 80); } break;
+      case "boxopen": if (mine) { noise(0.12, 700, "bandpass", 0.2, 2); tone(260, 0.1, "triangle", 0.05, 200); } break;
+      case "craft": if (mine) { [0, 110, 220].forEach((d) => setTimeout(() => noise(0.05, 2400, "bandpass", 0.25, 4), d)); } break;
+      case "build": noise(0.2, 400, "lowpass", 0.35); setTimeout(() => tone(180, 0.06, "square", 0.08), 120); break;
+      case "block": if (mine) { tone(900, 0.05, "square", 0.12, 400); noise(0.08, 3000, "highpass", 0.2); } break;
+      case "learn": if (mine) [440, 554, 659, 880].forEach((f, i) => setTimeout(() => tone(f, 0.14, "triangle", 0.14), i * 80)); break;
+      case "wear": case "mod": if (mine) noise(0.1, 1500, "bandpass", 0.18, 2); break;
+      case "noplace": case "nocraft": if (mine) tone(160, 0.1, "square", 0.1); break;
       case "won": [523, 659, 784, 1047, 1319].forEach((f, i) => setTimeout(() => tone(f, 0.3, "triangle", 0.2), i * 110)); break;
     }
   }
